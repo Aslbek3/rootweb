@@ -220,7 +220,15 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 process.once('exit', flushSessionsMeta);
 
+// Sessiya qaysi Claude hisobi (A/B) bilan ochilgani — hisob limitini shu
+// hisobga tegishli jonli sessiyadan so'rash uchun (`accountUsage.js`).
+// Almashtirishda band sessiyalar yopilmaydi va ESKI hisobda qoladi.
+function currentAccountSlot() {
+  try { return require('./accounts').getActive(); } catch { return null; }
+}
+
 function createSession(projectId, cwd, description, botName) {
+  const accountSlot = currentAccountSlot();
   const savedMeta = sessionsMeta[projectId];
   const clients = new Set();
   // Pre-seed from disk (see SESSIONS_META_FILE note above) so a reconnecting
@@ -667,6 +675,7 @@ function createSession(projectId, cwd, description, botName) {
   })();
 
   const session = {
+    accountSlot,
     projectId,
     attach(ws) { clients.add(ws); },
     detach(ws) { clients.delete(ws); },
@@ -936,6 +945,17 @@ function resetSession(projectId) {
 // Read-only status lookup that never creates a session - used to badge
 // projects that haven't been touched yet without spinning up an SDK
 // conversation just to check on them.
+// Berilgan hisob bilan ochilgan tirik sessiya orqali obuna limiti
+// (SDKControlGetUsageResponse) yoki null.
+async function getRateLimitsForSlot(slot) {
+  for (const s of sessions.values()) {
+    if (s.accountSlot !== slot || (s.isDead && s.isDead())) continue;
+    const r = await s.getRateLimits();
+    if (r) return r;
+  }
+  return null;
+}
+
 function getStatus(projectId) {
   const session = sessions.get(projectId);
   return session ? session.status() : { busy: false, pending: 0 };
@@ -943,4 +963,4 @@ function getStatus(projectId) {
 
 // `extractToolOutput`/`clampOutput` test uchun ham eksport qilinadi
 // (`test/toolOutput.test.js`) — ular tool natijasi ko'rsatilishining asosi.
-module.exports = { getOrCreateSession, getStatus, resetSession, evictAllSessions, extractToolOutput, clampOutput };
+module.exports = { getOrCreateSession, getStatus, resetSession, evictAllSessions, extractToolOutput, clampOutput, getRateLimitsForSlot };

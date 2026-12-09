@@ -10,21 +10,8 @@ const accounts = require('./accounts');
 const sessionManager = require('./sessionManager');
 const auditLog = require('./auditLog');
 
-// Avval bu yo'l `claude-agent-sdk-linux-x64` deb qattiq yozilgan edi — arm64
-// VPS'da yoki SDK binarni boshqa joyga qo'yganda ishlamay qolardi. Endi
-// `@anthropic-ai` ichidan mos platforma paketi topiladi, topilmasa PATH'dagi
-// `claude` ishlatiladi.
-function resolveClaudeBin() {
-  const scope = path.join(__dirname, '..', 'node_modules', '@anthropic-ai');
-  try {
-    for (const dir of fs.readdirSync(scope)) {
-      if (!dir.startsWith('claude-agent-sdk-')) continue;
-      const candidate = path.join(scope, dir, 'claude');
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  } catch { /* node_modules yo'q bo'lsa pastdagi zaxiraga tushamiz */ }
-  return 'claude';
-}
+// Binar yo'li `claudeBin.js`da (accounts.js ham ishlatadi).
+const { resolveClaudeBin } = require('./claudeBin');
 
 // Chiqish cheksiz o'smasin (osilib qolgan jarayon xotirani yeb qo'ymasin).
 const MAX_OUTPUT_CHARS = 64 * 1024;

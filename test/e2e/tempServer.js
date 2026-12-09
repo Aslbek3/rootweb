@@ -5,7 +5,9 @@
 // oldindan tayyorlangan tarixli loyihalarni production'ni restart qilmasdan
 // sinash uchun shu yo'l kerak.
 //
-//   const srv = await startTempServer({ port, name, projects: [{ id, label, history?, files? }] });
+//   const srv = await startTempServer({ port, name, projects: [{ id, label, history?, files? }], env?, seed? });
+//   env  — qo'shimcha muhit (masalan CLAUDE_CONFIG_DIR: haqiqiy hisobdan ajratish);
+//   seed — ({ dir, dataDir }) => server/data ga qo'shimcha fayllar yozish.
 //   srv.base, srv.pw, srv.paths[id]; oxirida: await srv.stop();
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +17,7 @@ const { spawn } = require('child_process');
 const ROOT = path.join(__dirname, '..', '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function startTempServer({ port, name, projects }) {
+async function startTempServer({ port, name, projects, env: extraEnv, seed }) {
   const dir = `/tmp/rootweb-e2e-${name}`;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, 'server', 'data'), { recursive: true });
@@ -39,6 +41,8 @@ async function startTempServer({ port, name, projects }) {
   });
   fs.writeFileSync(path.join(dir, 'server', 'data', 'projects.json'), JSON.stringify(list));
   fs.writeFileSync(path.join(dir, 'server', 'data', 'sessions_meta.json'), JSON.stringify(meta));
+  // Qo'shimcha test ma'lumotlari (masalan soxta hisob slotlari).
+  if (seed) seed({ dir, dataDir: path.join(dir, 'server', 'data') });
 
   const pw = crypto.randomBytes(9).toString('hex');
   const child = spawn(process.execPath, ['server/index.js'], {
@@ -51,6 +55,7 @@ async function startTempServer({ port, name, projects }) {
       APP_PASSWORD: pw,
       SESSION_SECRET: crypto.randomBytes(16).toString('hex'),
       PROJECT_DIR: paths[projects[0].id],
+      ...(extraEnv || {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

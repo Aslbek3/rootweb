@@ -36,12 +36,46 @@
   .acct-badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
   .acct-badge.active { background: var(--ok); color: #06281a; }
   .acct-badge.plan { background: var(--bg-elev-2); color: var(--text-dim); border: 1px solid var(--border); }
+  /* ---- obuna limitlari ---- */
+  :root { --warn: #e3b341; }
+  :root[data-theme="light"] { --warn: #b7861a; }
+  .usage-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .usage-toolbar h1 { font-size: 17px; margin: 0; color: var(--text); flex: 1; min-width: 140px; }
+  .usage-checked { font-size: 12px; }
+  .usage-refresh { display: inline-flex; align-items: center; gap: 6px; }
+  .usage-refresh svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .usage-refresh.spin svg { animation: rw-spin .8s linear infinite; }
+  .usage-box { margin-top: 14px; }
+  .usage-box:empty { display: none; }
+  .token-status { font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+  .token-status.ok { color: var(--ok); }
+  .token-status.expired { color: var(--danger); }
+  .token-status.error { color: var(--warn); }
+  .token-msg { font-weight: 400; color: var(--text-dim); font-size: 12px; margin-left: 4px; }
+  .rl-fill.lvl-ok { background: var(--ok); }
+  .rl-fill.lvl-warn { background: var(--warn); }
+  .rl-fill.lvl-bad { background: var(--danger); }
+  .usage-skeleton { height: 64px; border-radius: var(--radius-sm); background: var(--bg-elev-2); animation: pulse 1.4s infinite; }
+  .reconnect-big { width: 100%; padding: 13px 16px; font-size: 15px; margin-top: 4px; }
+  .acct-hint { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-wash); border: 1px solid var(--accent-glow); color: var(--accent-bright); font-size: 13px; font-weight: 600; }
+  .auth-btn.recommend { box-shadow: 0 0 0 3px var(--accent-glow); animation: pulse 1.6s ease-in-out 3; }
   .acct-reconnect { font-size: 12px; color: var(--text-dim); text-decoration: underline; cursor: pointer; background: none; border: none; padding: 0; margin-top: 6px; display: inline-block; }
+  .acct-hint.hidden, .acct-reconnect.hidden { display: none; }
 </style>
 </head>
 <body>
   <div class="auth-wrap">
     <a class="back-link" href="/">&larr; orqaga</a>
+
+    <!-- Limitlar sahifa ochilganda avtomatik keladi (server 60s keshlaydi). -->
+    <div class="usage-toolbar">
+      <h1>Claude hisoblari</h1>
+      <span class="usage-checked dim" id="usageChecked" aria-live="polite">tekshirilmoqda…</span>
+      <button type="button" class="auth-btn secondary small usage-refresh" id="usageRefreshBtn" title="Limitlarni hozir qayta tekshirish">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 5v6h-6"/></svg>
+        <span>Yangilash</span>
+      </button>
+    </div>
 
     <div class="auth-card">
       <h2>Hisob A</h2>
@@ -50,6 +84,8 @@
         <div class="acct-info" id="infoA">Yuklanmoqda…</div>
         <div id="actionsA"></div>
       </div>
+      <div class="acct-hint hidden" id="hintA" role="status"></div>
+      <div class="usage-box" id="usageA"><div class="usage-skeleton"></div></div>
       <button type="button" class="acct-reconnect hidden" id="reconnectA">qayta ulash (boshqa hisob bilan)</button>
     </div>
 
@@ -60,6 +96,8 @@
         <div class="acct-info" id="infoB">Yuklanmoqda…</div>
         <div id="actionsB"></div>
       </div>
+      <div class="acct-hint hidden" id="hintB" role="status"></div>
+      <div class="usage-box" id="usageB"><div class="usage-skeleton"></div></div>
       <button type="button" class="acct-reconnect hidden" id="reconnectB">qayta ulash (boshqa hisob bilan)</button>
     </div>
 
