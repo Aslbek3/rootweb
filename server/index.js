@@ -34,6 +34,7 @@ const authLib = require('./auth');
 const config = require('./config');
 const systemStatus = require('./systemStatus');
 const emergency = require('./emergency');
+const chatHandler = require('./chatHandler');
 
 const PORT = process.env.PORT || 3210;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -873,7 +874,35 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
 
+// ---------------- WS heartbeat ----------------
+//
+// Telefonda "zombi" ulanish tez-tez uchraydi: ekran o'chadi, Wi-Fi/mobil
+// tarmoq almashadi, NAT yozuvi eskiradi — lekin TCP ulanish "yopildi" deb
+// hech kim bilmaydi. Klientda `readyState === 1` turaveradi va `ws.send()`
+// jimgina yo'qoladi; serverda esa o'lik soket `clients` ro'yxatida qolib
+// ketadi. Har 25s'da protokol darajasidagi ping yuboramiz: oldingi ping'ga
+// pong kelmagan bo'lsa ulanish o'lik — `terminate()` (yopilish handshake'ini
+// kutmasdan) qilamiz. Klient o'zi ham alohida JSON ping yuboradi (app.js).
+const WS_HEARTBEAT_MS = 25 * 1000;
+const wsHeartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      try { ws.terminate(); } catch { /* noop */ }
+      continue;
+    }
+    ws.isAlive = false;
+    try { ws.ping(); } catch { /* noop */ }
+  }
+}, WS_HEARTBEAT_MS);
+if (wsHeartbeat.unref) wsHeartbeat.unref();
+
+// Takroran kelgan (qayta yuborilgan) chat xabarlarini aniqlash uchun —
+// barcha ulanishlar uchun umumiy, `chatHandler.js`ga qara.
+const seenChatIds = chatHandler.createSeenStore();
+
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
   handleConnection(ws).catch((err) => {
     console.error('Ulanishda xatolik:', err);
     try { ws.close(); } catch { /* noop */ }
@@ -897,6 +926,10 @@ async function handleConnection(ws) {
     const snap = currentSession.snapshot();
     safeSend({
       type: 'session_state',
+      // Klient ack olmagan xabarlarini loyiha bo'yicha saqlaydi va faqat
+      // o'sha loyihaning `session_state`i kelganda qayta yuboradi.
+      projectId: project.id,
+      lastActivityAgoMs: snap.lastActivityAgoMs,
       cwd: snap.cwd,
       sessionId: snap.sessionId,
       busy: snap.busy,
@@ -912,23 +945,31 @@ async function handleConnection(ws) {
   if (!projects.list().length) projects.seed(PROJECT_DIR, 'workspace');
   attachToProject(projects.list()[0]);
 
+  // Joriy loyihaga qayta ulanadi (o'lik sessiya o'rniga yangisi ochiladi).
+  function reattachCurrent() {
+    const project = projects.getById(currentSession.projectId) || projects.list()[0];
+    attachToProject(project);
+    return currentSession;
+  }
+
   ws.on('message', (data) => {
+    // Klientdan kelgan har qanday xabar — ulanish tirik.
+    ws.isAlive = true;
     let msg;
     try { msg = JSON.parse(data.toString()); } catch { return; }
 
-    if (msg.type === 'chat' && typeof msg.text === 'string') {
-      // `.slice(0, 6)` — rasm SONI ham cheklanadi. Avval faqat har bir
-      // rasmning hajmi tekshirilardi, soni emas: mijoz 1000 ta 7MB'lik rasm
-      // yuborsa hammasi xotiraga olinardi (`pushUserMessage` faqat keyinroq
-      // 6 tagacha kesardi, ya'ni juda kech).
-      const images = Array.isArray(msg.images)
-        ? msg.images.filter((img) => img && typeof img.data === 'string' && typeof img.mediaType === 'string'
-            && img.mediaType.startsWith('image/') && img.data.length < 7 * 1024 * 1024) // ~5MB decoded
-          .slice(0, 6)
-        : [];
-      if (msg.text.trim() || images.length) {
-        currentSession.pushUserMessage(msg.text, images);
-      }
+    if (msg.type === 'ping') {
+      safeSend({ type: 'pong' });
+    } else if (msg.type === 'chat' && typeof msg.text === 'string') {
+      // Dublikat tekshiruvi, o'lik sessiyani almashtirish va `chat_ack` —
+      // hammasi `chatHandler.js`da (u yerda testlanadi). Rasm soni/hajmi
+      // cheklovi ham o'sha yerda.
+      chatHandler.handleChat(msg, {
+        getSession: () => currentSession,
+        reattach: reattachCurrent,
+        send: safeSend,
+        seen: seenChatIds,
+      });
     } else if (msg.type === 'permission' && typeof msg.id === 'string') {
       currentSession.resolvePermission(msg.id, !!msg.approve);
     } else if (msg.type === 'question_answer' && typeof msg.id === 'string') {

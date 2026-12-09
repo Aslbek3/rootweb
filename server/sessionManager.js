@@ -214,6 +214,18 @@ function createSession(projectId, cwd, description, botName) {
   let busy = false;
   let watchdogTimer = null;
   let watchdogFired = false;
+  // Sessiya o'ldimi: SDK oqimi tugagan/xato bergan, watchdog ishlagan yoki
+  // `close()` chaqirilgan. Avval bu belgi yo'q edi — `sessions` map'idan
+  // o'chirilgan sessiyaga WS ulanishining `currentSession` o'zgaruvchisi
+  // hali ishora qilib turardi va keyingi xabar o'lik navbatga tushib,
+  // 10 daqiqalik watchdog'gacha "generating" holatida qotib qolardi.
+  // Endi `chatHandler.js` xabar yuborishdan oldin `isDead()`ni tekshiradi.
+  let dead = false;
+  // `close()` orqali ATAYLAB yopildimi (reset/evict/watchdog) — oqim
+  // tugaganda xato xabari chiqarish kerakmi yo'qmi shunga bog'liq.
+  let closedByCall = false;
+  // "oxirgi faollik: Ns oldin" ko'rsatkichi uchun — har bir voqeada yangilanadi.
+  let lastEventAt = Date.now();
   let cwdResolved = cwd;
   let sdkSessionId = (savedMeta && savedMeta.sdkSessionId) || null;
   // rootweb instansiyasi standart ravishda "avto" (acceptEdits) rejimda
@@ -275,6 +287,7 @@ function createSession(projectId, cwd, description, botName) {
   }
 
   function broadcast(event) {
+    lastEventAt = Date.now();
     const json = JSON.stringify(event);
     for (const ws of clients) {
       if (ws.readyState === ws.OPEN) ws.send(json);
@@ -314,10 +327,34 @@ function createSession(projectId, cwd, description, botName) {
   // (Claude uni qachon ishlashidan qat'i nazar), ya'ni bunday signal
   // "navbatda emas" degan noto'g'ri ma'lumot berardi. Navbat holatini
   // klient o'zi kuzatadi — `result` (navbat tugashi) chegarasi bo'yicha.
+  //
+  // ✓✓ ("Claude oldi") signali: xabar shu yerdan SDK'ga uzatilganda
+  // `user_delivered` yuboriladi. Yuqoridagi ogohlantirish sababli bu
+  // "Claude uni hozir o'qiyapti" degani EMAS — faqat "server navbatidan
+  // chiqib, claude jarayoniga yetdi" degani. "navbatda" belgisi hamon
+  // klientda `result` chegarasi bo'yicha boshqariladi, ✓✓ esa klientda
+  // ikkalasi (delivered + navbatdan chiqqan) bo'lgandagina ko'rsatiladi.
+  // O'lik sessiyada bu signal hech qachon kelmaydi — foydalanuvchi ✓ da
+  // qotib qolganini ko'radi va farqni tushunadi.
+  function markDelivered(id) {
+    if (!id) return;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const e = history[i];
+      if (e.type === 'user_message' && e.id === id) {
+        e.delivered = true;
+        persistSessionMeta(projectId, { sdkSessionId, cwd: cwdResolved, permissionMode, history });
+        break;
+      }
+    }
+    broadcast({ type: 'user_delivered', id });
+  }
+
   async function* inputStream() {
     while (true) {
       if (messageQueue.length > 0) {
-        yield messageQueue.shift();
+        const item = messageQueue.shift();
+        markDelivered(item.id);
+        yield item.sdkMessage;
       } else {
         await new Promise((resolve) => { resolveNext = resolve; });
       }
@@ -490,57 +527,83 @@ function createSession(projectId, cwd, description, botName) {
   }
 
   (async () => {
+    let failure = null;
     try {
       for await (const message of q) {
         handleSdkMessage(message);
       }
     } catch (err) {
-      busy = false;
-      disarmWatchdog();
-      // Agar bu soat (`armWatchdog`) allaqachon xato chiqarib `session.close()`
-      // chaqirgan bo'lsa, shu yopilish aynan shu catch'ni ham ishga tushiradi —
-      // ikkinchi marta bir xil xatoni klientga qayta yubormaymiz.
-      if (!watchdogFired) {
-        emit({ type: 'error', message: String((err && err.message) || err) });
-      }
-      // Self-heal: drop the broken session so the next attach (reconnect or
-      // project switch) transparently starts a fresh one instead of
-      // pushing messages into a conversation that has already died.
-      //
-      // ⚠️ 2026-10-23'gacha bu yerda `clearSessionMeta(projectId)` ham
-      // chaqirilardi — "agar resume'ning o'zi xato bo'lsa (buzilgan
-      // transkript), eski sdkSessionId'ni saqlash xatoni abadiy
-      // takrorlaydi" degan mulohaza bilan. Amalda bu `for await` ichida
-      // tutilgan HAR QANDAY xatoda ishga tushardi — shu jumladan VPS
-      // tarmog'ining oddiy, vaqtinchalik uzilishlarida ham
-      // (`vps_net_check` logida tasdiqlangan: "Connection reset by
-      // peer"/timeout, kuniga yuzlab marta). Natijada tarmoq bir soniyaga
-      // uzilib ulansa ham, foydalanuvchining BUTUN suhbat tarixi diskdan
-      // butunlay o'chib ketardi ("hisob" loyihasida bir necha marta
-      // kuzatilgan "chat o'zidan-o'zi tozalanib ketyapti" shikoyati —
-      // aynan shu sabab edi). Endi faqat xotiradagi (band/o'lik) sessiya
-      // olib tashlanadi — saqlangan tarix VA sdkSessionId diskda qoladi,
-      // keyingi ulanish o'sha suhbatni xuddi shu joyidan (Anthropic
-      // tarafida ham) davom ettiradi. Haqiqatan buzilgan/eskirgan resume
-      // juda kam uchraydi — bunday holatda keyingi xabar yana xato
-      // ko'rsatadi (jim qolib ketmaydi), lekin tarix saqlanib qoladi.
-      // Guard: only touch the map if IT STILL POINTS TO THIS SESSION.
-      // resetSession() below can already have swapped in a brand-new
-      // session (with a brand-new `q`) for the same projectId before this
-      // catch ever runs (q.close() settling is async) — without this check
-      // we'd delete the map entry the new session just installed, orphaning
-      // it too instead of the one that actually errored.
-      if (sessions.get(projectId) === session) {
-        sessions.delete(projectId);
-      }
+      failure = err;
     }
+    // ⚠️ Bu yerga ikki yo'l bilan kelinadi: oqim XATO bilan tugadi (catch)
+    // yoki JIMGINA tugadi (`q.close()` ba'zan iteratorni xatosiz yakunlaydi).
+    // Avval faqat catch yo'li ishlanardi — jim tugashda sessiya map'da
+    // "tirik" bo'lib qolib, xabarlar hech kim o'qimaydigan navbatga tushardi.
+    // Uzoq yashovchi streaming-input so'rovi o'z-o'zidan tugamaydi, ya'ni
+    // ikkala holat ham — sessiya o'ldi.
+    dead = true;
+    busy = false;
+    disarmWatchdog();
+    // Agar bu soat (`armWatchdog`) allaqachon xato chiqarib `session.close()`
+    // chaqirgan bo'lsa, shu yopilish aynan shu yerni ham ishga tushiradi —
+    // ikkinchi marta bir xil xatoni klientga qayta yubormaymiz. Ataylab
+    // yopilgan sessiya (`resetSession`/`evictSession`) uchun ham xato
+    // yozilmaydi: aks holda `record()` endigina tozalangan diskdagi
+    // tarixni qayta tiriltirib qo'yardi.
+    if (failure && !watchdogFired && !closedByCall) {
+      emit({ type: 'error', message: String((failure && failure.message) || failure) });
+    }
+    // Self-heal: drop the broken session so the next attach (reconnect or
+    // project switch) transparently starts a fresh one instead of
+    // pushing messages into a conversation that has already died.
+    //
+    // ⚠️ 2026-10-23'gacha bu yerda `clearSessionMeta(projectId)` ham
+    // chaqirilardi — "agar resume'ning o'zi xato bo'lsa (buzilgan
+    // transkript), eski sdkSessionId'ni saqlash xatoni abadiy
+    // takrorlaydi" degan mulohaza bilan. Amalda bu `for await` ichida
+    // tutilgan HAR QANDAY xatoda ishga tushardi — shu jumladan VPS
+    // tarmog'ining oddiy, vaqtinchalik uzilishlarida ham
+    // (`vps_net_check` logida tasdiqlangan: "Connection reset by
+    // peer"/timeout, kuniga yuzlab marta). Natijada tarmoq bir soniyaga
+    // uzilib ulansa ham, foydalanuvchining BUTUN suhbat tarixi diskdan
+    // butunlay o'chib ketardi ("hisob" loyihasida bir necha marta
+    // kuzatilgan "chat o'zidan-o'zi tozalanib ketyapti" shikoyati —
+    // aynan shu sabab edi). Endi faqat xotiradagi (band/o'lik) sessiya
+    // olib tashlanadi — saqlangan tarix VA sdkSessionId diskda qoladi,
+    // keyingi ulanish o'sha suhbatni xuddi shu joyidan (Anthropic
+    // tarafida ham) davom ettiradi. Haqiqatan buzilgan/eskirgan resume
+    // juda kam uchraydi — bunday holatda keyingi xabar yana xato
+    // ko'rsatadi (jim qolib ketmaydi), lekin tarix saqlanib qoladi.
+    // Guard: only touch the map if IT STILL POINTS TO THIS SESSION.
+    // resetSession() below can already have swapped in a brand-new
+    // session (with a brand-new `q`) for the same projectId before this
+    // catch ever runs (q.close() settling is async) — without this check
+    // we'd delete the map entry the new session just installed, orphaning
+    // it too instead of the one that actually errored.
+    if (sessions.get(projectId) === session) {
+      sessions.delete(projectId);
+    }
+    // Hali ulangan klientlarga xabar beramiz: ular ulanishni yopib qayta
+    // ulanadi va YANGI sessiyaga tushadi (yo'lda turgan xabarlarini
+    // klient o'zi qayta yuboradi). `resetSession`/`evictSession` holatida
+    // `invalidate()` allaqachon chaqirilgan va `clients` bo'sh — bu yerda
+    // hech kimga hech narsa ketmaydi.
+    session.invalidate('died');
   })();
 
   const session = {
     projectId,
     attach(ws) { clients.add(ws); },
     detach(ws) { clients.delete(ws); },
-    pushUserMessage(text, images) {
+    isDead() { return dead; },
+    // Shu id'li xabar bu loyiha tarixida bormi — server restartidan keyin
+    // klient ack olmagan xabarini qayta yuborsa, dublikatni aniqlash uchun
+    // (`chatHandler.js`dagi xotiradagi to'plam restartda tozalanadi).
+    hasMessageId(id) {
+      if (!id) return false;
+      return history.some((e) => e.type === 'user_message' && e.id === id);
+    },
+    pushUserMessage(text, images, id) {
       // Faol suhbat "bo'sh turgan" deb hisoblanmasin — `getOrCreateSession`
       // faqat ulanishda chaqiriladi, suhbat davomida emas.
       touchSession(projectId);
@@ -552,7 +615,12 @@ function createSession(projectId, cwd, description, botName) {
       const imgList = Array.isArray(images)
         ? images.filter((img) => img && typeof img.data === 'string' && typeof img.mediaType === 'string').slice(0, 6)
         : [];
-      record({ type: 'user_message', text, imageCount: imgList.length });
+      // Avval faqat `record()` qilinardi (broadcast YO'Q): boshqa tablar
+      // xabarni ko'rmasdi, qayta ulanishda esa klient DOM'ni tozalagach
+      // yo'lda turgan xabar ekrandan yo'qolardi. Endi hammaga yuboriladi —
+      // yuboruvchi klient `id` bo'yicha o'z pufakchasini taniydi va
+      // ikkinchi marta chizmaydi.
+      emit({ type: 'user_message', ...(id ? { id } : {}), text, imageCount: imgList.length });
       let content;
       if (imgList.length) {
         content = imgList.map((img) => ({
@@ -564,9 +632,12 @@ function createSession(projectId, cwd, description, botName) {
         content = text;
       }
       messageQueue.push({
-        type: 'user',
-        message: { role: 'user', content },
-        parent_tool_use_id: null,
+        id: id || null,
+        sdkMessage: {
+          type: 'user',
+          message: { role: 'user', content },
+          parent_tool_use_id: null,
+        },
       });
       wake();
     },
@@ -591,7 +662,12 @@ function createSession(projectId, cwd, description, botName) {
     // forcefully ends the query and kills the underlying `claude` subprocess.
     // Used by resetSession() ("chatni tozalash") so the old process doesn't
     // linger forever as an orphan after the map entry is dropped.
-    close() { disarmWatchdog(); try { q.close(); } catch { /* noop */ } },
+    close() {
+      closedByCall = true;
+      dead = true;
+      disarmWatchdog();
+      try { q.close(); } catch { /* noop */ }
+    },
     // Bu sessiya almashtirilayotganini unga ulangan BOSHQA klientlarga
     // bildiradi.
     //
@@ -602,8 +678,13 @@ function createSession(projectId, cwd, description, botName) {
     // **yo'qolardi**, `busy` esa `true` bo'lib qotib qolardi — foydalanuvchi
     // hech qanday xato ko'rmasdi, shunchaki Claude "javob bermayotgandek"
     // tuyulardi.
-    invalidate() {
-      broadcast({ type: 'session_invalidated' });
+    //
+    // `reason` klientga qanday izoh ko'rsatishni aytadi: 'reset' (chat
+    // tozalandi), 'evicted' (bo'sh turgani uchun yopildi), 'died' (SDK
+    // oqimi uzildi). Hammasida klient qayta ulanib yangi sessiyaga o'tadi.
+    invalidate(reason) {
+      if (!clients.size) return;
+      broadcast({ type: 'session_invalidated', reason: reason || 'reset' });
       clients.clear();
     },
     // SDK'ning eksperimental "/usage" ma'lumoti — Claude ilovasidagi 5-soatlik
@@ -634,6 +715,9 @@ function createSession(projectId, cwd, description, botName) {
         sessionId: sdkSessionId,
         busy,
         permissionMode,
+        // Mutlaq vaqt emas, "necha ms oldin" — telefon va server soatlari
+        // farq qilsa ham ko'rsatkich to'g'ri chiqadi.
+        lastActivityAgoMs: Date.now() - lastEventAt,
         // Drop permission/question requests that were already answered so a
         // reconnecting client doesn't see a stale, dead prompt.
         history: history.filter((e) =>
@@ -677,7 +761,7 @@ function evictSession(projectId, reason) {
   if (!session) return false;
   const st = session.status();
   if (st.busy || st.pending > 0) return false;
-  session.invalidate(); // ulangan klientlar qayta ulanadi va tarixni tiklaydi
+  session.invalidate('evicted'); // ulangan klientlar qayta ulanadi va tarixni tiklaydi
   session.close();
   sessions.delete(projectId);
   lastUsedAt.delete(projectId);
@@ -733,7 +817,10 @@ function evictAllSessions(reason) {
 function getOrCreateSession(projectId, cwd, description, botName) {
   touchSession(projectId);
   const existing = sessions.get(projectId);
-  if (existing) return existing;
+  if (existing && !existing.isDead()) return existing;
+  // O'lik sessiya map'da qolib ketgan bo'lsa (odatda o'zi o'chiradi, bu —
+  // zaxira himoya), uni tashlab yangisini ochamiz.
+  if (existing) sessions.delete(projectId);
   evictOldestIfNeeded();
   return createSession(projectId, cwd, description, botName);
 }
@@ -755,7 +842,7 @@ function resetSession(projectId) {
     // Avval xabar berib, keyin yopamiz — aks holda hali ulangan klientlar
     // o'lik sessiyaga xabar yuborishda davom etadi (yuqoridagi `invalidate`
     // izohiga qara).
-    session.invalidate();
+    session.invalidate('reset');
     session.close();
     sessions.delete(projectId);
   }
