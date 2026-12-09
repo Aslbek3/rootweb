@@ -1857,3 +1857,7 @@ pre.has-copy .copy-btn {
 
 .typing .activity { margin-left: 6px; font-size: 11px; opacity: 0.85; }
 .typing.stale .activity { color: #e0b341; opacity: 1; }
+
+/* Katta (rasmli) xabar brauzerdan chiqib ketguncha 🕓 yonida. */
+.msg-upload { display: none; font-size: 11px; color: var(--text-dim); }
+.line.uploading .msg-upload { display: inline; animation: pulse 1.4s ease-in-out infinite; }

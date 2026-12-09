@@ -871,7 +871,36 @@ server.on('upgrade', (req, socket, head) => {
     socket.destroy();
     return;
   }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    // Heartbeat uchun: soketga ISTALGAN bayt kelsa — ulanish tirik. `ws`ning
+    // `message` hodisasi faqat xabar TO'LIQ kelgach ishlaydi, klientning
+    // pong'i esa katta xabar ortida navbatda turadi — busiz sekin internetda
+    // bir necha MB'lik rasm yuklanayotgan ulanish (25-50s'dan uzoq) "o'lik"
+    // deb `terminate` qilinardi.
+    //
+    // Yuklash progressi (`rx`): klient 5s ack taymerini `bufferedAmount === 0`
+    // bo'lgach boshlaydi, lekin bu faqat "brauzerdan chiqdi" degani — bir
+    // necha MB hali OS tarmoq buferida turib, sekin internetda o'nlab
+    // soniya ketishi mumkin (Playwright sinovida 3MB rasm bilan
+    // tasdiqlangan: ack taymeri tugab, yuklash yarmida uzilardi). Shuning
+    // uchun katta xabar kelayotganda server sekundiga ko'pi bilan bir marta
+    // `{type:'rx'}` yuboradi — klient buni "server hali qabul qilyapti" deb
+    // taymerni uzaytiradi. Kichik xabarlar (oddiy chat, ping) uchun
+    // yuborilmaydi: chegara 64KB.
+    let rxPending = 0;
+    let lastRxSentAt = 0;
+    ws.on('message', () => { rxPending = 0; });
+    socket.on('data', (chunk) => {
+      ws.isAlive = true;
+      rxPending += chunk.length;
+      const now = Date.now();
+      if (rxPending >= 64 * 1024 && now - lastRxSentAt >= 1000 && ws.readyState === ws.OPEN) {
+        lastRxSentAt = now;
+        ws.send(JSON.stringify({ type: 'rx', bytes: rxPending }));
+      }
+    });
+    wss.emit('connection', ws, req);
+  });
 });
 
 // ---------------- WS heartbeat ----------------

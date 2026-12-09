@@ -353,6 +353,11 @@
     meta.className = 'msg-meta';
     meta.appendChild(makeCopyBtn(() => rawTextOf.get(wrap) || ''));
     if (role === 'user' && opts.msgId) {
+      // Katta (rasmli) xabar brauzerdan chiqib ketguncha ko'rinadi.
+      const up = document.createElement('span');
+      up.className = 'msg-upload';
+      up.textContent = 'yuklanmoqda…';
+      meta.appendChild(up);
       const st = document.createElement('span');
       st.className = 'msg-status';
       meta.appendChild(st);
@@ -818,7 +823,7 @@
   // signal — foydalanuvchi endi ko'r-ko'rona kutmaydi.
   const ACTIVITY_STALE_SEC = 60;
   // Bular Claude'ning ishi haqida hech narsa demaydi — hisobga olinmaydi.
-  const NON_ACTIVITY_EVENTS = new Set(['pong', 'chat_ack', 'rate_limit_data']);
+  const NON_ACTIVITY_EVENTS = new Set(['pong', 'chat_ack', 'rate_limit_data', 'rx']);
   let lastActivityAt = Date.now();
 
   function formatAgo(sec) {
@@ -952,14 +957,95 @@
 
   // Xabarni (qayta) yuboradi. Ulanish yo'q bo'lsa 🕓 holatida qoladi va
   // keyingi `session_state`da avtomatik yuboriladi.
+  //
+  // ⚠️ 5s ack taymeri `ws.send()` zahoti EMAS, xabar brauzerdan to'liq
+  // chiqib ketgach (`bufferedAmount === 0`) boshlanadi. Avval darhol
+  // boshlanardi: rasmli xabar (bir necha MB base64) sekin mobil internetda
+  // 5s'dan ko'p yuklanadi, server esa `chat_ack`ni xabar TO'LIQ kelgach
+  // yuboradi — natijada yuklash yarmida `forceReconnect` bilan uzilardi,
+  // qayta urinish ham uzilardi va telefondan rasm yuborib bo'lmasdi.
   function sendOutgoing(entry) {
     entry.status = 'sending';
     setLineStatus(findLine(entry.id), 'sending', true);
     clearTimeout(entry.timer);
     entry.timer = null;
+    entry.ackArmed = false;
+    const sock = ws;
     if (!send(entry.payload)) return false;
-    entry.timer = setTimeout(() => onAckTimeout(entry.id), ACK_TIMEOUT_MS);
+    // Qaysi soket orqali ketganini eslab qolamiz — `replayOutbox` bir
+    // ulanishda ikki marta kelgan `session_state`da (ulanishdagi standart
+    // loyiha + `switch_project`) bir necha MB'lik xabarni qayta yubormasin.
+    entry.sentSock = sock;
+    watchUpload(entry, sock);
     return true;
+  }
+
+  // 5s ack taymerini (qayta) boshlaydi.
+  function armAckTimer(entry) {
+    clearTimeout(entry.timer);
+    entry.ackArmed = true;
+    entry.timer = setTimeout(() => onAckTimeout(entry.id), ACK_TIMEOUT_MS);
+  }
+
+  // Server katta xabarni hali qabul qilyapti (`rx`, `index.js`ga qara):
+  // `bufferedAmount` 0 bo'lgan bo'lsa ham ma'lumot OS buferidan sekin
+  // ketayotgan bo'lishi mumkin — ack kutayotgan xabarlarning taymeri
+  // uzaytiriladi va "yuklanmoqda…" saqlanadi.
+  let lastRxAt = 0;
+  function onServerReceiving() {
+    lastRxAt = Date.now();
+    for (const entry of outbox.values()) {
+      if (entry.status !== 'sending') continue;
+      setUploading(entry.id, true);
+      if (entry.ackArmed) armAckTimer(entry);
+    }
+  }
+
+  // Yuklash kuzatuvi: har 250ms `bufferedAmount`ni tekshiradi.
+  //   0 bo'ldi          → hammasi yuborildi, endi 5s ack taymeri;
+  //   kamayib boryapti  → yuklash davom etyapti, ulanishga tegmaymiz;
+  //   15s umuman kamaymadi → haqiqiy zombi ulanish, `onAckTimeout` yo'li
+  //                          (qayta ulanish, urinishlar hisobi bilan);
+  //   soket almashdi    → to'xtaymiz, `replayOutbox` o'zi qayta yuboradi.
+  const UPLOAD_POLL_MS = 250;
+  const UPLOAD_STALL_MS = 15000;
+
+  function setUploading(id, on) {
+    const line = findLine(id);
+    if (line) line.classList.toggle('uploading', !!on);
+  }
+
+  function watchUpload(entry, sock) {
+    let last = sock.bufferedAmount;
+    let lastProgressAt = Date.now();
+    const tick = () => {
+      entry.timer = null;
+      if (outbox.get(entry.id) !== entry || entry.status !== 'sending' || ws !== sock) {
+        setUploading(entry.id, false);
+        return;
+      }
+      const buffered = sock.bufferedAmount;
+      if (buffered === 0) {
+        // "yuklanmoqda…" bu yerda o'chirilmaydi: server `rx` yuborib turgan
+        // bo'lsa yuklash hali davom etyapti — ack kelganda o'chadi.
+        if (Date.now() - lastRxAt > 2000) setUploading(entry.id, false);
+        armAckTimer(entry);
+        return;
+      }
+      if (buffered < last || lastRxAt > lastProgressAt) {
+        lastProgressAt = Date.now();
+      } else if (Date.now() - lastProgressAt >= UPLOAD_STALL_MS) {
+        setUploading(entry.id, false);
+        onAckTimeout(entry.id);
+        return;
+      }
+      // Buferga yangi xabar qo'shilsa qiymat o'sadi — uni yangi boshlang'ich
+      // nuqta qilamiz, aks holda keyingi kamayish "progress" deb sanalmasdi.
+      last = buffered;
+      setUploading(entry.id, true);
+      entry.timer = setTimeout(tick, UPLOAD_POLL_MS);
+    };
+    tick();
   }
 
   function onAckTimeout(id) {
@@ -985,6 +1071,7 @@
       outbox.delete(id);
       persistOutbox();
     }
+    setUploading(id, false);
     setLineStatus(findLine(id), 'acked');
   }
 
@@ -1026,7 +1113,12 @@
       if (!findLine(entry.id)) {
         addBubble('user', bubbleTextFor(entry), null, { msgId: entry.id, status: entry.status, raw: entry.payload.text });
       }
-      if (entry.status !== 'failed') {
+      if (entry.status === 'sending' && entry.sentSock && entry.sentSock === ws) {
+        // Shu ulanish orqali allaqachon yuborilgan va hali kutilmoqda —
+        // faqat holatini qayta ko'rsatamiz.
+        setLineStatus(findLine(entry.id), 'sending', true);
+        resent = true;
+      } else if (entry.status !== 'failed') {
         if (busy) markQueued(findLine(entry.id).querySelector('.line-content'), entry.id);
         sendOutgoing(entry);
         resent = true;
@@ -1052,6 +1144,11 @@
   function checkAlive() {
     if (!ws || ws.readyState !== 1) return;
     if (pongTimer) return; // allaqachon javob kutilmoqda
+    // Katta xabar (rasm) yuklanayotgan bo'lsa ping uning ORTIDA navbatda
+    // turadi va pong 8s ichida qaytmaydi — yuklash noto'g'ri uzilardi.
+    // Bu paytda ulanish tirikligini `watchUpload` (bufferedAmount
+    // kamayishi) kuzatadi.
+    if (ws.bufferedAmount > 0) return;
     send({ type: 'ping' });
     pongTimer = setTimeout(() => {
       pongTimer = null;
@@ -1196,6 +1293,9 @@
         break;
       }
       case 'pong':
+        break;
+      case 'rx':
+        onServerReceiving();
         break;
       case 'assistant':
         hideTyping();
