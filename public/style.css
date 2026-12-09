@@ -1082,6 +1082,8 @@ button.icon-btn.hidden { display: none; }
 
 /* Loyiha qo'shish formasidagi ixtiyoriy kontekst/PM2-nomi maydonlari */
 #newProjectMetaFields { display: flex; flex-direction: column; gap: 6px; }
+/* id selektori `.create-project-form.hidden`dan kuchliroq — yashirish shu yerda ham kerak. */
+#newProjectMetaFields.hidden { display: none; }
 #newProjectMetaFields textarea {
   resize: vertical;
   min-height: 44px;
@@ -1886,4 +1888,188 @@ pre.has-copy .copy-btn {
 }
 @media (hover: hover) and (pointer: fine) {
   .history-more:hover { color: var(--text); border-color: var(--border-strong); }
+}
+
+/* ============================================================
+   Topbar ⋯ menyusi (qidiruv, sozlamalar, chatni tozalash)
+   ============================================================ */
+.top-menu-wrap { position: relative; display: flex; }
+#menuBtn svg circle { fill: currentColor; stroke: none; }
+.top-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 70;
+  min-width: 228px;
+  padding: 6px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.7);
+  animation: fadein .12s ease-out;
+}
+.top-menu.hidden { display: none; }
+.top-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 11px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.top-menu-item svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-dim);
+}
+.top-menu-item span { flex: 1; }
+.top-menu-item kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.top-menu-item.danger, .top-menu-item.danger svg { color: var(--danger); }
+.top-menu-item:active { background: var(--bg-elev-2); }
+.top-menu-item:focus-visible { outline: none; background: var(--bg-elev-2); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (hover: hover) and (pointer: fine) {
+  .top-menu-item:hover { background: var(--bg-elev-2); }
+  .top-menu-item.danger:hover { background: var(--danger-wash); }
+}
+.top-menu-sep { height: 1px; margin: 5px 6px; background: var(--border); }
+@media (pointer: coarse) { .top-menu-item kbd { display: none; } }
+
+/* Telefonda: holat nuqtasi + loyiha nomi + fayllar + ⋯ — "Claude Code" yozuvi joy olmasin. */
+@media (max-width: 699px) {
+  .tl-name { display: none; }
+  .tl-title .cwd-btn { color: var(--text); font-weight: 600; font-size: 15px; }
+}
+
+/* ============================================================
+   "/" menyusi — skill va slash buyruqlar
+   ============================================================ */
+.slash-menu {
+  position: absolute;
+  bottom: calc(100% - 4px);
+  left: 14px;
+  right: 14px;
+  z-index: 15;
+  max-height: min(46vh, 380px);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 -16px 44px -20px rgba(0, 0, 0, 0.7);
+  animation: fadein .12s ease-out;
+}
+.slash-menu.hidden { display: none; }
+.slash-item {
+  padding: 8px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.slash-item.active { background: var(--accent-wash); }
+.slash-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.slash-name { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.slash-item.active .slash-name { color: var(--accent-bright); }
+.slash-hint {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-kind {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-dim);
+}
+.slash-kind.skill { color: var(--accent-bright); border-color: var(--accent-glow); }
+.slash-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.slash-empty { padding: 10px; font-size: 12.5px; color: var(--text-dim); }
+@media (hover: hover) and (pointer: fine) {
+  .slash-item:hover { background: var(--bg-elev-2); }
+  .slash-item.active:hover { background: var(--accent-wash); }
+}
+
+/* ============================================================
+   Keng ekran (≥1200px): VS Code uslubida doimiy yon panel.
+   Drawer'ning O'ZI (nusxa emas) shu yerda panelga aylanadi; telefonda
+   u avvalgidek ochilib-yopiladigan drawer. Chegara app.js'dagi
+   `wideMq` bilan bir xil bo'lishi shart.
+   ============================================================ */
+@media (min-width: 1200px) {
+  :root { --sidebar-w: 280px; --chat-max: 800px; }
+
+  .drawer,
+  .drawer.open {
+    width: var(--sidebar-w);
+    transform: none;
+    visibility: visible;
+    transition: none;
+    box-shadow: none;
+    z-index: 5;
+    background: var(--bg-elev);
+  }
+  #drawerOverlay { display: none !important; }
+  #drawerCloseBtn, #filesBtn { display: none; }
+  .drawer-header { padding: 10px 10px; }
+  .drawer-tabs { gap: 2px; }
+  .drawer-tab { font-size: 12.5px; padding: 6px 8px; }
+  .drawer-panel { padding: 12px; }
+
+  /* Faol loyiha — VS Code'dagi kabi chap chetida accent chiziq. */
+  .project-row { padding: 9px 8px 9px 12px; }
+  .project-row.active { box-shadow: inset 3px 0 0 var(--accent); }
+  @media (hover: hover) and (pointer: fine) {
+    .project-row:not(.active):hover { background: var(--bg-elev-3); }
+  }
+
+  .app-shell {
+    width: auto;
+    max-width: none;
+    margin: 0 0 0 var(--sidebar-w);
+  }
+  /* Chat matni ~800px gacha, o'rtada. Foiz — ustunning o'z kengligidan. */
+  #messages,
+  .composer-wrap {
+    padding-left: max(14px, calc((100% - var(--chat-max)) / 2));
+    padding-right: max(14px, calc((100% - var(--chat-max)) / 2));
+  }
+  .slash-menu {
+    left: max(14px, calc((100% - var(--chat-max)) / 2));
+    right: max(14px, calc((100% - var(--chat-max)) / 2));
+  }
 }

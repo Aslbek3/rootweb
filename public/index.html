@@ -37,21 +37,30 @@
         <span class="pm2-badge hidden" id="pm2StatusBadge"></span>
       </div>
       <div class="tl-actions">
-        <button class="icon-btn" id="searchBtn" title="Chatda qidirish" aria-label="Chatda qidirish">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        </button>
-        <button class="icon-btn" id="clearChatBtn" title="Chatni tozalash" aria-label="Chatni tozalash">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 5v6h-6"/></svg>
-        </button>
         <button class="icon-btn" id="filesBtn" title="Fayllar va loyihalar (Ctrl+.)" aria-label="Fayllar va loyihalar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6z"/></svg>
           <span class="badge-dot hidden" id="filesBadge"></span>
         </button>
-        <!-- Mavzu, bildirishnoma, hisob va chiqish shu yerga ko'chirildi —
-             topbar'da 7 ta tugma bor edi, telefonda bu juda ko'p. -->
-        <button class="icon-btn" id="settingsBtn" title="Sozlamalar (Ctrl+,)" aria-label="Sozlamalar" aria-haspopup="dialog">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        <!-- Telefonda topbar'da faqat 2 ta tugma: fayllar va ⋯ menyu. Qidiruv,
+             chatni tozalash va sozlamalar menyu ichida — id'lari o'zgarmagan,
+             shuning uchun ularning eski ishlovchilari aynan shunday ishlaydi. -->
+        <div class="top-menu-wrap">
+          <button class="icon-btn" id="menuBtn" title="Menyu" aria-label="Menyu" aria-haspopup="menu" aria-expanded="false" aria-controls="topMenu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>
+          </button>
+          <div id="topMenu" class="top-menu hidden" role="menu" aria-label="Menyu">
+            <button type="button" class="top-menu-item" role="menuitem" id="searchBtn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Chatda qidirish</span>
+            </button>
+            <button type="button" class="top-menu-item" role="menuitem" id="settingsBtn" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Sozlamalar</span><kbd>Ctrl+,</kbd>
+            </button>
+            <div class="top-menu-sep" role="separator"></div>
+            <button type="button" class="top-menu-item danger" role="menuitem" id="clearChatBtn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 5v6h-6"/></svg><span>Chatni tozalash</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -83,6 +92,9 @@
       <button type="button" id="jumpBottomBtn" class="jump-bottom hidden" title="Pastga" aria-label="Eng pastga o'tish">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
       </button>
+      <!-- "/" yozilganda: o'rnatilgan skill va slash buyruqlar (server
+           `session_state.commands` / `commands`). -->
+      <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="Skill va buyruqlar"></div>
       <form id="composer">
         <div id="attachmentRow" class="attachment-row hidden"></div>
         <textarea id="input" rows="1" placeholder="Xabar yozing..."></textarea>
