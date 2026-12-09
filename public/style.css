@@ -1861,3 +1861,29 @@ pre.has-copy .copy-btn {
 /* Katta (rasmli) xabar brauzerdan chiqib ketguncha 🕓 yonida. */
 .msg-upload { display: none; font-size: 11px; color: var(--text-dim); }
 .line.uploading .msg-upload { display: inline; animation: pulse 1.4s ease-in-out infinite; }
+
+/* ---------- tezlik: streaming va tarix (2026-12) ---------- */
+/* Oqimda kelayotgan javob — oxirida miltillovchi kursor. Yakuniy xabar
+   kelganda `.streaming` olib tashlanadi va matn markdown bilan chiziladi. */
+.line.streaming .line-text::after {
+  content: "▋";
+  margin-left: 1px;
+  color: var(--text-dim);
+  animation: pulse 1s ease-in-out infinite;
+}
+/* Tarixning faqat oxirgi qismi chiziladi — qolgani shu tugma bilan. */
+.history-more {
+  display: block;
+  margin: 2px auto 10px;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .history-more:hover { color: var(--text); border-color: var(--border-strong); }
+}

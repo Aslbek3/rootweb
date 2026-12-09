@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test test/*.test.js",
-    "test:e2e": "node test/e2e/ws-ack.e2e.js && node test/e2e/ui.e2e.js && node test/e2e/slow-upload.e2e.js"
+    "test:e2e": "node test/e2e/ws-ack.e2e.js && node test/e2e/ui.e2e.js && node test/e2e/slow-upload.e2e.js && node test/e2e/streaming.e2e.js"
   },
   "keywords": [],
   "author": "",
