@@ -25,6 +25,9 @@ const projects = require('./projects');
 const fileApi = require('./fileApi');
 const sessionManager = require('./sessionManager');
 const authManager = require('./authManager');
+const telegramTool = require('./telegramTool');
+const telegramListener = require('./telegramListener');
+const accounts = require('./accounts');
 const pm2Manager = require('./pm2Manager');
 const auditLog = require('./auditLog');
 const authLib = require('./auth');
@@ -719,17 +722,27 @@ app.put('/api/file', (req, res) => {
   }
 });
 
-// ---------------- claude auth (hisob ulash, saytdan) ----------------
+// ---------------- claude hisoblari A/B (ulash + almashtirish, saytdan) ----------------
 
-app.post('/api/auth/start', (req, res) => {
-  res.json(authManager.start());
+app.get('/api/accounts', (req, res) => {
+  res.json(accounts.listAccounts());
 });
 
-app.get('/api/auth/status', (req, res) => {
+app.post('/api/accounts/start', (req, res) => {
+  const { slot } = req.body || {};
+  if (slot !== 'A' && slot !== 'B') return res.status(400).json({ error: "slot 'A' yoki 'B' bo'lishi kerak" });
+  try {
+    res.json(authManager.start(slot));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/accounts/login-status', (req, res) => {
   res.json(authManager.getState());
 });
 
-app.post('/api/auth/submit', (req, res) => {
+app.post('/api/accounts/submit', (req, res) => {
   const { code } = req.body || {};
   if (typeof code !== 'string' || !code.trim()) {
     return res.status(400).json({ error: "Kod kiritilmagan" });
@@ -740,6 +753,68 @@ app.post('/api/auth/submit', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// Faol hisobni almashtiradi: joriy credentials faylini shu slotning
+// saqlangan nusxasiga almashtiradi, SO'NG ochiq Claude sessiyalarini majburan
+// yopadi (`evictAllSessions`) — aks holda ular eski tokenni xotirada
+// ushlab turgani uchun almashtirish ko'rinmas bo'lib qolardi. Band
+// (ish bajarayotgan) sessiyalar o'tkazib yuboriladi, `skipped` soni bilan
+// foydalanuvchiga ma'lum qilinadi.
+//
+// ⚠️ rootweb'da bu HAQIQIY root hisobi (`/root/.claude/.credentials.json`,
+// terminal `claude` bilan UMUMIY — CLAUDE.md'ga qarang) — shu sabab
+// almashtirish faqat bu veb-ilovaga emas, Aslbekning terminaldagi shaxsiy
+// `claude` sessiyalariga ham ta'sir qiladi.
+app.post('/api/accounts/switch', (req, res) => {
+  const { slot } = req.body || {};
+  if (slot !== 'A' && slot !== 'B') return res.status(400).json({ error: "slot 'A' yoki 'B' bo'lishi kerak" });
+  const alreadyActive = accounts.getActive() === slot;
+  try {
+    const info = accounts.switchTo(slot);
+    const evictResult = alreadyActive ? { evicted: 0, skipped: 0 } : sessionManager.evictAllSessions('account_switch');
+    auditLog.log('account_switched', { slot, email: info.email, alreadyActive, ...evictResult });
+    res.json({ ok: true, slot, ...info, ...evictResult });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// ---------------- telegram (sozlamalardan ulash + chatda "yubor" tooli) ----------------
+
+function maskToken(token) {
+  if (!token) return '';
+  if (token.length <= 10) return '••••';
+  return `${token.slice(0, 6)}••••${token.slice(-4)}`;
+}
+
+app.get('/api/telegram/config', (req, res) => {
+  const cfg = telegramTool.getConfig();
+  res.json({
+    configured: !!(cfg.botToken && cfg.adminChatId),
+    botTokenMasked: maskToken(cfg.botToken),
+    adminChatId: cfg.adminChatId,
+  });
+});
+
+app.post('/api/telegram/config', (req, res) => {
+  const { botToken, adminChatId } = req.body || {};
+  if (botToken !== undefined && typeof botToken !== 'string') {
+    return res.status(400).json({ error: "bot_token noto'g'ri" });
+  }
+  if (adminChatId !== undefined && typeof adminChatId !== 'string') {
+    return res.status(400).json({ error: "admin chat ID noto'g'ri" });
+  }
+  const saved = telegramTool.setConfig({ botToken, adminChatId });
+  auditLog.log('telegram_config_saved', { hasToken: !!saved.botToken, hasChatId: !!saved.adminChatId });
+  res.json({ ok: true, configured: !!(saved.botToken && saved.adminChatId) });
+});
+
+app.post('/api/telegram/test', async (req, res) => {
+  const result = await telegramTool.sendTestMessage();
+  auditLog.log('telegram_test_sent', { ok: result.ok });
+  if (!result.ok) return res.status(400).json({ error: result.error });
+  res.json({ ok: true });
 });
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -899,3 +974,8 @@ server.listen(PORT, HOST, () => {
   console.log(`Claude Code Web http://${HOST}:${PORT} manzilida ishga tushdi`);
   console.log(`Loyiha papkasi (Claude ishlaydigan joy): ${PROJECT_DIR}`);
 });
+
+// Telegram'dan kiruvchi xabarlarni tinglashni boshlaydi (long polling).
+// Bot hali sozlanmagan bo'lsa ham xavfsiz — `telegramListener.js` o'zi
+// kutib turadi, token/admin ID kiritilgach avtomatik ishga tushadi.
+telegramListener.start(PROJECT_DIR);

@@ -43,13 +43,13 @@
         <button class="icon-btn" id="clearChatBtn" title="Chatni tozalash" aria-label="Chatni tozalash">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 5v6h-6"/></svg>
         </button>
-        <button class="icon-btn" id="filesBtn" title="Fayllar va loyihalar" aria-label="Fayllar va loyihalar">
+        <button class="icon-btn" id="filesBtn" title="Fayllar va loyihalar (Ctrl+.)" aria-label="Fayllar va loyihalar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6z"/></svg>
           <span class="badge-dot hidden" id="filesBadge"></span>
         </button>
         <!-- Mavzu, bildirishnoma, hisob va chiqish shu yerga ko'chirildi —
              topbar'da 7 ta tugma bor edi, telefonda bu juda ko'p. -->
-        <button class="icon-btn" id="settingsBtn" title="Sozlamalar" aria-label="Sozlamalar" aria-haspopup="dialog">
+        <button class="icon-btn" id="settingsBtn" title="Sozlamalar (Ctrl+,)" aria-label="Sozlamalar" aria-haspopup="dialog">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
@@ -171,6 +171,12 @@
     </div>
     <!-- VPS holati — Claude'siz, to'g'ridan-to'g'ri o'qiladi (0 token) -->
     <div class="drawer-panel hidden" id="panelStatus">
+      <div class="file-breadcrumb-row">
+        <div class="empty-hint" style="flex:1; padding:0;">Har 5 soniyada avtomatik yangilanadi</div>
+        <button type="button" id="statusRefreshBtn" class="icon-btn" title="Hozir yangilash" aria-label="Hozir yangilash">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 5v6h-6"/></svg>
+        </button>
+      </div>
       <div id="statusBody"></div>
       <div id="emergencyBox" class="emergency-box hidden">
         <div class="emergency-title">Favqulodda</div>
@@ -220,17 +226,23 @@
       </div>
 
       <div class="settings-group">
-        <div class="settings-group-title">Obuna limiti</div>
+        <div class="settings-group-title-row">
+          <div class="settings-group-title">Obuna limiti</div>
+          <button type="button" id="rateLimitRefreshBtn" class="icon-btn" title="Hozir yangilash" aria-label="Hozir yangilash">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.6"/><path d="M20 5v6h-6"/></svg>
+          </button>
+        </div>
         <div id="rateLimitStats" class="rate-limit-stats"></div>
       </div>
 
       <div class="settings-group">
         <div class="settings-group-title">Hisob</div>
-        <a class="settings-row" href="/auth.html">
+        <a class="settings-row" href="/accounts.html">
           <span class="settings-row-main">
-            <span class="settings-row-label">Claude hisobini ulash</span>
-            <span class="settings-row-desc">Token / kalit — hisobni shu yerdan bog'lash</span>
+            <span class="settings-row-label">Claude hisoblari (A/B)</span>
+            <span class="settings-row-desc">Ikki hisobni ulash va ular orasida qo'lda almashtirish</span>
           </span>
+          <span class="settings-row-value" id="accountsValue">—</span>
           <span class="settings-row-arrow" aria-hidden="true">›</span>
         </a>
         <button type="button" class="settings-row danger" id="logoutBtn">
@@ -240,6 +252,18 @@
           </span>
           <span class="settings-row-arrow" aria-hidden="true">›</span>
         </button>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">Telegram</div>
+        <a class="settings-row" href="/telegram.html">
+          <span class="settings-row-main">
+            <span class="settings-row-label">Adminga yuborish</span>
+            <span class="settings-row-desc">Chatda "telegramga yubor" deyilganda shu bot orqali yuboriladi</span>
+          </span>
+          <span class="settings-row-value" id="telegramValue">—</span>
+          <span class="settings-row-arrow" aria-hidden="true">›</span>
+        </a>
       </div>
 
     </div>

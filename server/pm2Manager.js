@@ -8,14 +8,86 @@
 // himoyalangan). `name` parametri PM2'ning o'z process nomi bo'lishi kerak —
 // shell orqali EMAS, `execFile` orqali argument sifatida uzatiladi, shuning
 // uchun buyruq in'ektsiyasi (`;`, `&&`, backtick va h.k.) mumkin emas.
+//
+// ---------------- bir nechta PM2 muhiti ----------------
+//
+// VPS'da bitta emas, bir nechta PM2 daemon ishlaydi: root'niki
+// (`/root/.pm2`) va har bir xizmat foydalanuvchisiniki (`/srv/<user>/.pm2`
+// — poster, rasm, tgbots, ...). Avval faqat `pm2 jlist` chaqirilardi, u esa
+// faqat root'nikini ko'rsatardi (3 ta jarayon). Endi hammasi yig'iladi.
+//
+// - claudeweb (`/root/vps/claudeweb/.pm2`) ATAYLAB kiritilmaydi.
+// - root'dan boshqa muhitlarga `runuser -u <egasi>` orqali murojaat
+//   qilinadi: shunda tasodifan yangi daemon ko'tarilsa ham u root emas,
+//   o'z egasi nomidan ishlaydi va fayllari root'niki bo'lib qolmaydi.
+// - Daemon ishlamayotgan muhit (pm2.pid yo'q / jarayon o'lik) o'tkazib
+//   yuboriladi — aks holda `pm2 jlist` o'zi yangi daemon ko'tarib yuboradi.
 
 // `spawn` — jonli log oqimi uchun (`streamLogs`). `execFile` kabi u ham
 // shellsiz ishlaydi, ya'ni buyruq in'ektsiyasi mumkin emas.
 const { execFile, spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 
-function run(args, opts = {}) {
+const ROOT_HOME = '/root/.pm2';
+const SRV_DIR = '/srv';
+// /srv ostida bo'lsa ham ko'rsatilmasin desangiz — egasining nomini shu yerga.
+const EXCLUDED_OWNERS = new Set(['claudeweb']);
+
+function ownerOf(home) {
+  const uid = fs.statSync(home).uid;
+  if (uid === 0) return 'root';
+  try {
+    for (const line of fs.readFileSync('/etc/passwd', 'utf8').split('\n')) {
+      const parts = line.split(':');
+      if (Number(parts[2]) === uid) return parts[0];
+    }
+  } catch { /* pastda null qaytadi */ }
+  return null;
+}
+
+function daemonAlive(home) {
+  try {
+    const pid = Number(fs.readFileSync(path.join(home, 'pm2.pid'), 'utf8').trim());
+    if (!pid) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Hozir ishlab turgan PM2 muhitlari: [{ home, owner }]
+function discoverHomes() {
+  const homes = [];
+  if (daemonAlive(ROOT_HOME)) homes.push({ home: ROOT_HOME, owner: 'root' });
+  let entries = [];
+  try { entries = fs.readdirSync(SRV_DIR, { withFileTypes: true }); } catch { /* /srv yo'q */ }
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const home = path.join(SRV_DIR, e.name, '.pm2');
+    let owner;
+    try { owner = ownerOf(home); } catch { continue; } // .pm2 yo'q
+    if (!owner || owner === 'root' || EXCLUDED_OWNERS.has(owner)) continue;
+    if (!daemonAlive(home)) continue;
+    homes.push({ home, owner });
+  }
+  return homes;
+}
+
+// `pm2 <args>` ni berilgan muhitda ishga tushirish uchun buyruq + argumentlar.
+function pm2Command(target, args) {
+  if (target.home === ROOT_HOME) return { cmd: 'pm2', argv: args };
+  return {
+    cmd: 'runuser',
+    argv: ['-u', target.owner, '--', 'env', `PM2_HOME=${target.home}`, 'pm2', ...args],
+  };
+}
+
+function run(target, args, opts = {}) {
+  const { cmd, argv } = pm2Command(target, args);
   return new Promise((resolve, reject) => {
-    execFile('pm2', args, { timeout: opts.timeout || 10000, maxBuffer: 5 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(cmd, argv, { timeout: opts.timeout || 10000, maxBuffer: 5 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) return reject(new Error(stderr && stderr.trim() ? stderr.trim() : err.message));
       resolve(stdout);
     });
@@ -33,43 +105,89 @@ function assertValidName(name) {
   }
 }
 
-async function list() {
-  const stdout = await run(['jlist']);
+// Oxirgi `list()` natijasidan: nom -> [muhit]. `streamLogs` sinxron
+// bo'lgani uchun shu keshdan foydalanadi (UI loglarni ochishdan oldin
+// ro'yxatni yuklagan bo'ladi).
+let nameIndex = new Map();
+
+async function listHome(target) {
+  const stdout = await run(target, ['jlist']);
   let raw;
   try {
     raw = JSON.parse(stdout);
   } catch {
-    throw new Error("PM2 javobini o'qib bo'lmadi (jlist)");
+    throw new Error(`PM2 javobini o'qib bo'lmadi (jlist, ${target.owner})`);
   }
-  return raw.map((p) => ({
-    name: p.name,
-    pmId: p.pm_id,
-    status: p.pm2_env && p.pm2_env.status,
-    restarts: p.pm2_env && p.pm2_env.restart_time,
-    uptime: p.pm2_env && p.pm2_env.pm_uptime,
-    cpu: p.monit && p.monit.cpu,
-    memory: p.monit && p.monit.memory,
-    // Ikkala PM2 muhitida ("root" va "claudeweb") bir xil nom
-    // takrorlanishi mumkinligi haqidagi eslatma (loyihalar hujjatidagi
-    // "nom to'qnashuvi" — masalan poster-01 vs kanal-01) — shuning uchun
-    // `namespace`ni ham qaytaramiz, UI kerak bo'lsa ko'rsatishi mumkin.
-    namespace: p.pm2_env && p.pm2_env.namespace,
-    // Bot papkasi — "shu bot bilan suhbat" tugmasi uchun. PM2 jarayonning
-    // ish papkasini o'zi biladi, ya'ni "T loyihani top" deb Claude'ga
-    // qidirtirish shart emas: papka shu yerdan olinadi.
-    cwd: (p.pm2_env && (p.pm2_env.pm_cwd || p.pm2_env.PWD)) || null,
-    script: (p.pm2_env && p.pm2_env.pm_exec_path) || null,
-  }));
+  return raw
+    // Boshqa muhitlardagi modullar (har birida o'z pm2-logrotate'i bor)
+    // ro'yxatni to'ldirib yubormasin — faqat root'nikini qoldiramiz.
+    .filter((p) => target.home === ROOT_HOME || !(p.pm2_env && p.pm2_env.pmx_module))
+    .map((p) => ({
+      name: p.name,
+      pmId: p.pm_id,
+      status: p.pm2_env && p.pm2_env.status,
+      restarts: p.pm2_env && p.pm2_env.restart_time,
+      uptime: p.pm2_env && p.pm2_env.pm_uptime,
+      cpu: p.monit && p.monit.cpu,
+      memory: p.monit && p.monit.memory,
+      namespace: p.pm2_env && p.pm2_env.namespace,
+      // Qaysi PM2 muhitiga tegishli (root, poster, rasm, ...).
+      owner: target.owner,
+      pm2Home: target.home,
+      // Bot papkasi — "shu bot bilan suhbat" tugmasi uchun. PM2 jarayonning
+      // ish papkasini o'zi biladi, ya'ni "T loyihani top" deb Claude'ga
+      // qidirtirish shart emas: papka shu yerdan olinadi.
+      cwd: (p.pm2_env && (p.pm2_env.pm_cwd || p.pm2_env.PWD)) || null,
+      script: (p.pm2_env && p.pm2_env.pm_exec_path) || null,
+    }));
+}
+
+async function list() {
+  const homes = discoverHomes();
+  const results = await Promise.allSettled(homes.map(listHome));
+  const all = [];
+  const errors = [];
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') all.push(...r.value);
+    else errors.push(`${homes[i].owner}: ${r.reason && r.reason.message}`);
+  });
+  // Bitta muhit javob bermasa qolganlari baribir ko'rinsin; hammasi
+  // yiqilgandagina xato qaytaramiz.
+  if (!all.length && errors.length) throw new Error(errors.join('; '));
+
+  const idx = new Map();
+  for (const p of all) {
+    const arr = idx.get(p.name) || [];
+    if (!arr.some((t) => t.home === p.pm2Home)) arr.push({ home: p.pm2Home, owner: p.owner });
+    idx.set(p.name, arr);
+  }
+  nameIndex = idx;
+  return all;
+}
+
+function pickTarget(name, targets) {
+  if (!targets || !targets.length) throw new Error(`"${name}" nomli PM2 jarayoni topilmadi`);
+  if (targets.length > 1) {
+    throw new Error(`"${name}" nomi bir nechta PM2'da bor (${targets.map((t) => t.owner).join(', ')}) — terminal orqali boshqaring`);
+  }
+  return targets[0];
+}
+
+// Amal (restart/stop/logs) uchun muhitni aniqlash — har doim yangi ro'yxat
+// bo'yicha, eskirgan kesh bilan noto'g'ri jarayonga tegib ketmaslik uchun.
+async function resolve(name) {
+  await list();
+  return pickTarget(name, nameIndex.get(name));
 }
 
 async function restart(name) {
   assertValidName(name);
-  await run(['restart', name]);
+  await run(await resolve(name), ['restart', name]);
 }
 
 async function stop(name) {
   assertValidName(name);
-  await run(['stop', name]);
+  await run(await resolve(name), ['stop', name]);
 }
 
 async function logs(name, lines) {
@@ -77,7 +195,7 @@ async function logs(name, lines) {
   const n = Math.max(1, Math.min(500, Number(lines) || 50));
   // `--nostream` bo'lmasa pm2 logs abadiy tugamaydi (tail -f kabi) — bu
   // yerda bitta so'rov uchun bitta natija kerak.
-  const stdout = await run(['logs', name, '--lines', String(n), '--nostream', '--raw']);
+  const stdout = await run(await resolve(name), ['logs', name, '--lines', String(n), '--nostream', '--raw']);
   return stdout;
 }
 
@@ -97,13 +215,18 @@ let activeStreams = 0;
 
 function streamLogs(name, onData, onEnd) {
   assertValidName(name);
+  // Sinxron funksiya — muhit oxirgi ro'yxat keshidan olinadi. Kesh bo'sh
+  // bo'lsa (server endi ko'tarilgan) avvalgidek root'niki ishlatiladi.
+  const cached = nameIndex.get(name);
+  const target = cached ? pickTarget(name, cached) : { home: ROOT_HOME, owner: 'root' };
   if (activeStreams >= MAX_CONCURRENT_STREAMS) {
     throw new Error("Juda ko'p jonli log oqimi ochiq — birini yoping");
   }
   activeStreams += 1;
 
   // `--lines 20` — ulanish paytida oxirgi bir necha qator darhol ko'rinsin.
-  const child = spawn('pm2', ['logs', name, '--raw', '--lines', '20'], {
+  const { cmd, argv } = pm2Command(target, ['logs', name, '--raw', '--lines', '20']);
+  const child = spawn(cmd, argv, {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 

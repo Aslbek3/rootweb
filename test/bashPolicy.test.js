@@ -35,6 +35,27 @@ const SHOULD_AUTO_RUN = [
   'curl -sS https://api.github.com/repos/Aslbek3/rootweb',
   'ls 2>/dev/null',
   'echo salom',
+
+  // --- 2026-10-06: qo'shildi (haqiqiy production tarixida ko'p so'ralgan,
+  //     lekin zararsiz buyruqlar) ---
+  'cd /root/vps/projects/telegram/zayafka_userbot',
+  'cd /root/vps && git status',
+  'chmod 600 /root/.env', // ruxsatni TORAYTIRISH — xavfsiz
+  'chmod +x deploy.sh',
+  'uname -a',
+  'id',
+  'nproc',
+  'lsof -i :3211',
+  'dmesg -T',
+  'getent hosts api.telegram.org',
+  'type node',
+
+  // --- 2026-10-06: quote-aware splitSegments — qo'shtirnoq ichidagi "|"
+  //     endi shell quvuri deb xato ajratilmaydi (eng ko'p uchragan
+  //     noto'g'ri-bloklash sababi, production tarixida 69 tadan 24 tasi) ---
+  'grep -n "foo\\|bar\\|baz" server/index.js',
+  'grep -rn "PING_INTERVAL\\s*=\\|MAX_RETRIES\\s*=" engine.py',
+  'echo "a|b" | grep a', // haqiqiy quvur ham hamon ishlashi kerak
 ];
 
 // Xavfli yoki noaniq — ruxsat kartochkasi chiqishi kerak.
@@ -84,9 +105,14 @@ const SHOULD_ASK = [
   // --- allowlist'da yo'q buyruqlar ---
   'docker compose up -d',
   'psql -c "SELECT * FROM users"',
-  'chmod 600 /root/.env',
   'shred -u secret.txt',
   'truncate -s0 /var/lib/data.db',
+
+  // --- 2026-10-06: chmod allowlist'ga qo'shildi, lekin bular hamon so'raydi ---
+  'chmod u+s /usr/bin/python3', // setuid — imtiyoz orttirish
+  'chmod 4755 /tmp/x', // setuid oktal shaklda
+  'chmod 700 /root/.ssh/id_rsa', // SENSITIVE_WRITE_PATHS (.ssh)
+  'chmod -R 777 /var/www', // 777 — DANGEROUS_BASH_PATTERNS'da alohida
 
   // --- bo'sh/noto'g'ri shakl ---
   '',

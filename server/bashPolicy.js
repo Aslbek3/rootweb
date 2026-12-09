@@ -158,16 +158,56 @@ const ALLOWLIST = {
   curl: { denyArgs: /(^|\s)(-F|--form|-d|--data(-\S+)?|-T|--upload-file|--data-binary)\b/ },
   wget: { denyArgs: /(^|\s)(--post-file|--post-data|--body-file)\b/ },
   ping: {}, dig: {}, nslookup: {}, ss: {}, netstat: {},
+
+  // --- 2026-10-06 qo'shildi: ko'p so'raladigan, lekin zararsiz oddiy
+  // buyruqlar (papka almashtirish va qo'shimcha o'qish/diagnostika) ---
+  cd: {}, // papka almashtirish — hech qanday amal bajarmaydi, zararsiz
+  uname: {}, id: {}, nproc: {}, lsof: {}, dmesg: {}, getent: {}, type: {},
+  // `chmod` — 777/`-R 777` yuqoridagi DANGEROUS_BASH_PATTERNS'da alohida
+  // bloklanadi; bu yerda qo'shimcha qatlam sifatida setuid/setgid bitlari
+  // ham taqiqlanadi (masalan `chmod u+s`/`chmod 4755` orqali imtiyoz
+  // ko'tarish/orttirish imkoniyati qolmasin).
+  chmod: { mutates: true, denyArgs: /\+s\b|(^|\s)[24]\d{3}\b/ },
 };
 
-// Buyruqni segmentlarga bo'ladi (`&&`, `||`, `;`, `|`, yangi qator).
-// Noaniqlik bo'lsa ortiqcha bo'linadi — bu xavfsiz tomon, chunki har bir
-// segment allowlist'dan alohida o'tishi kerak.
+// Buyruqni segmentlarga bo'ladi (`&&`, `||`, `;`, `|`, yangi qator) —
+// QO'SHTIRNOQ ICHIDAGI belgilarni hisobga olib (quote-aware).
+//
+// Nega kerak: avvalgi versiya `command.split(/&&|\|\||[;|\n]/)` edi — bu
+// qo'shtirnoq ichidagi "|" ni ham (masalan `grep -n "foo\|bar" fayl` kabi
+// JUDA keng tarqalgan ko'p-naqshli qidiruvda) shell quvuri deb xato
+// ajratardi. Natijada bitta zararsiz `grep` chaqiruvi ikkita ma'nosiz
+// "segment"ga bo'linib, ikkinchisi (masalan `bar" fayl`) hech qanday
+// buyruqga mos kelmagani uchun BUTUN buyruq ruxsat so'rardi — "avto"
+// rejimda haqiqiy xavfsizlik foydasi yo'q, faqat foydasiz ruxsat so'rovi.
+// 2026-10-06'da haqiqiy production tarixi (119 ta Bash chaqiruv) ustida
+// o'lchangan: aynan shu xato 69 tadan 24 tasini (35%) noto'g'ri bloklardi.
+// Tuzatish — operatorlarni FAQAT qo'shtirnoqdan tashqarida hisobga oladi,
+// bu xavfsizlikni KAMAYTIRMAYDI (chunki haqiqiy shellda ham qo'shtirnoq
+// ichidagi belgi operator emas), faqat tahlilni to'g'rilaydi.
 function splitSegments(command) {
-  return command
-    .split(/&&|\|\||[;|\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const segments = [];
+  let current = '';
+  let quote = null; // joriy ochiq qo'shtirnoq (`'` yoki `"`), yo'q bo'lsa null
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      current += ch;
+      if (ch === quote && command[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '&' && command[i + 1] === '&') { segments.push(current); current = ''; i += 1; continue; }
+    if (ch === '|' && command[i + 1] === '|') { segments.push(current); current = ''; i += 1; continue; }
+    if (ch === ';' || ch === '|' || ch === '\n') { segments.push(current); current = ''; continue; }
+    current += ch;
+  }
+  segments.push(current);
+  return segments.map((s) => s.trim()).filter(Boolean);
 }
 
 function tokenize(segment) {

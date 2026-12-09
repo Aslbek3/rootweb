@@ -16,6 +16,7 @@
   const searchClose = document.getElementById('searchClose');
   const panelStatus = document.getElementById('panelStatus');
   const statusBody = document.getElementById('statusBody');
+  const statusRefreshBtn = document.getElementById('statusRefreshBtn');
   const emergencyBox = document.getElementById('emergencyBox');
   const unbanForm = document.getElementById('unbanForm');
   const unbanIpInput = document.getElementById('unbanIp');
@@ -28,6 +29,8 @@
   const themeValue = document.getElementById('themeValue');
   const notifyValue = document.getElementById('notifyValue');
   const notifyGroup = document.getElementById('notifyGroup');
+  const accountsValue = document.getElementById('accountsValue');
+  const telegramValue = document.getElementById('telegramValue');
   const form = document.getElementById('composer');
   const input = document.getElementById('input');
   const sendBtn = document.getElementById('sendBtn');
@@ -52,6 +55,7 @@
   const botListEl = document.getElementById('botList');
   const pm2StatusBadge = document.getElementById('pm2StatusBadge');
   const rateLimitStats = document.getElementById('rateLimitStats');
+  const rateLimitRefreshBtn = document.getElementById('rateLimitRefreshBtn');
   const addProjectForm = document.getElementById('addProjectForm');
   const newProjectPathInput = document.getElementById('newProjectPath');
   const newProjectToggle = document.getElementById('newProjectToggle');
@@ -86,6 +90,7 @@
 
   let ws = null;
   let botPollTimer = null;
+  let statusPollTimer = null;
   let activeProjectPm2Name = null;
   // Files/images picked in the composer, waiting to go out with the next
   // sent message. Images are inlined as base64 (Claude vision); other files
@@ -354,7 +359,8 @@
 
   const TOOL_TAGS = {
     Read: 'READ', Write: 'WRITE', Edit: 'EDIT', Bash: 'BASH', PowerShell: 'PS', Grep: 'GREP',
-    Glob: 'GLOB', WebFetch: 'WEB', WebSearch: 'SEARCH', Task: 'TASK', TodoWrite: 'TODO'
+    Glob: 'GLOB', WebFetch: 'WEB', WebSearch: 'SEARCH', Task: 'TASK', TodoWrite: 'TODO',
+    mcp__telegram__send_to_telegram: 'TELEGRAM',
   };
 
   // Tool kartochkasining sarlavhasi.
@@ -385,6 +391,7 @@
     if (name === 'Grep') return input.pattern || '';
     if (name === 'Glob') return input.pattern || '';
     if (name === 'WebFetch' || name === 'WebSearch') return input.url || input.query || '';
+    if (name === 'mcp__telegram__send_to_telegram') return input.filePath || (input.text || '').slice(0, 80);
     try { return JSON.stringify(input).slice(0, 200); } catch { return ''; }
   }
 
@@ -514,6 +521,10 @@
         return `Veb-sahifa ochiladi: ${input.url || ''}`;
       case 'WebSearch':
         return `Internetdan qidiriladi: ${input.query || ''}`;
+      case 'mcp__telegram__send_to_telegram':
+        return input.filePath
+          ? `Telegram orqali adminga fayl yuboriladi: "${input.filePath}"`
+          : "Telegram orqali adminga xabar yuboriladi";
       default:
         return null;
     }
@@ -567,7 +578,7 @@
     const explained = isBash ? explainBash(rawCommand) : { risk: null, title: describeToolCall(name, input) };
     // Fayl yozish/tahrirlash uchun xavf darajasini o'zimiz belgilaymiz.
     const risk = explained.risk
-      || (name === 'Write' || name === 'Edit' || name === 'NotebookEdit' ? 'write' : 'unknown');
+      || (name === 'Write' || name === 'Edit' || name === 'NotebookEdit' || name === 'mcp__telegram__send_to_telegram' ? 'write' : 'unknown');
     card.className = `permission-card risk-${risk}`;
 
     card.innerHTML = `
@@ -741,9 +752,18 @@
     if (v) showTyping(); else hideTyping();
   }
 
+  // `true`/`false` qaytaradi — chaqiruvchi ulanish yo'qligini bilib,
+  // xabarni yo'qotmasdan navbatga qo'ya olishi uchun (pastga qarang).
   function send(obj) {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+    return false;
   }
+
+  // Ulanish uzilib qayta tiklanganda (telefonda tez-tez: ekran o'chishi,
+  // ilova fonga ketishi, Wi-Fi/mobil tarmoq almashishi) yuborib
+  // ulgurmagan xabarlar shu yerda kutadi, ulanish ochilishi bilan
+  // avtomatik qayta yuboriladi.
+  let offlineQueue = [];
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -752,6 +772,21 @@
     ws.addEventListener('open', () => {
       reconnectDelay = 1000;
       statusDot.className = 'status-dot connected';
+      // ⚠️ Avval YO'Q edi: server HAR BIR yangi ulanishda (shu jumladan
+      // qayta ulanishda) avtomatik "eng oxirgi ishlatilgan loyiha"ga
+      // ulardi (`index.js`dagi `attachToProject(projects.list()[0])`) —
+      // siz qaysi chatda turgan bo'lsangiz ham emas. Natijada tarmoq
+      // uzilib-qayta ulanganda chat sababsiz BOSHQA loyihaga sakrab
+      // o'tardi. Endi qayta ulanishda (`activeProjectId` allaqachon
+      // ma'lum bo'lsa) darhol o'sha loyihaga qaytib so'raymiz.
+      if (activeProjectId) send({ type: 'switch_project', id: activeProjectId });
+      // Ulanish yo'qligi sababli yuborilmay qolgan xabarlar — endi
+      // navbat bilan yuboriladi.
+      if (offlineQueue.length) {
+        const queued = offlineQueue;
+        offlineQueue = [];
+        for (const m of queued) send(m);
+      }
     });
 
     ws.addEventListener('close', () => {
@@ -894,7 +929,17 @@
     // holda foydalanuvchi "yubordimmi yo'qmi?" deb qoladi.
     if (busy) markQueued(content, msgId);
     scrollToBottom(true); // o'z xabaringizni yuborganda har doim pastga
-    send({ type: 'chat', id: msgId, text: outgoingText, images: images.map((a) => ({ mediaType: a.mediaType, data: a.data })) });
+    const payload = { type: 'chat', id: msgId, text: outgoingText, images: images.map((a) => ({ mediaType: a.mediaType, data: a.data })) };
+    // ⚠️ Avval `send()`ning natijasi tekshirilmasdi: ulanish uzilgan paytda
+    // xabar jimgina yo'qolardi (serverga umuman yetib bormasdi), keyin
+    // qayta ulanganda ekran server tarixi bilan almashtirilib, hatto
+    // ekrandagi pufakcha ham g'oyib bo'lardi. Endi ulanish yo'q bo'lsa
+    // xabar `offlineQueue`da saqlanadi — ulanish ochilishi bilan avtomatik
+    // yuboriladi (`connect()`dagi `ws.addEventListener('open', ...)`).
+    if (!send(payload)) {
+      offlineQueue.push(payload);
+      addSystemNote("⚠️ Ulanish yo'q — xabar saqlandi, internet tiklangach avtomatik yuboriladi.");
+    }
     input.value = '';
     input.style.height = 'auto';
     pendingAttachments = [];
@@ -1132,6 +1177,17 @@
     `;
   }
 
+  // Qo'lda "hozir yangilash" — sozlamalar paneli ochiq turgan holda (12s/45m
+  // kabi avtomatik yangilanish yo'q, faqat panel ochilganda bir marta
+  // so'raladi) darhol yangi ma'lumot so'raydi.
+  if (rateLimitRefreshBtn) {
+    rateLimitRefreshBtn.addEventListener('click', () => {
+      rateLimitRefreshBtn.classList.add('spin');
+      send({ type: 'get_rate_limits' });
+      setTimeout(() => rateLimitRefreshBtn.classList.remove('spin'), 800);
+    });
+  }
+
   // ---------------- bildirishnomalar ----------------
   // Brauzer berilgan Notification ruxsatini JS orqali qaytarib bo'lmaydi -
   // shuning uchun "o'chirish" ilova darajasidagi alohida on/off holat.
@@ -1189,6 +1245,34 @@
   updateNotifyBtn();
 
 
+  // ---------------- hisob (A/B) va telegram — sozlamalar qatoridagi holat ----------------
+  // Haqiqiy ulash/almashtirish/sozlash endi alohida sahifalarda
+  // (`/accounts.html`, `/telegram.html`) — bu yerda faqat sozlamalar
+  // panelidagi qatorning qisqa holatini ko'rsatamiz.
+  const ACCOUNT_LABEL = { A: 'Hisob A', B: 'Hisob B' };
+
+  async function loadAccountsRow() {
+    if (!accountsValue) return;
+    try {
+      const res = await fetch('/api/accounts');
+      const data = await res.json();
+      const active = data.slots && data.slots[data.active];
+      accountsValue.textContent = active && active.email
+        ? `${ACCOUNT_LABEL[data.active]}`
+        : ACCOUNT_LABEL[data.active] || '—';
+    } catch { /* tarmoq xatosi — eski qiymat qoladi */ }
+  }
+
+  async function loadTelegramRow() {
+    if (!telegramValue) return;
+    try {
+      const res = await fetch('/api/telegram/config');
+      const data = await res.json();
+      telegramValue.textContent = data.configured ? 'Ulangan' : 'Ulanmagan';
+      telegramValue.classList.toggle('on', !!data.configured);
+    } catch { /* tarmoq xatosi — eski qiymat qoladi */ }
+  }
+
   // ---------------- sozlamalar paneli ----------------
   // Mavzu, bildirishnoma, hisob ulash va chiqish shu yerga ko'chirildi —
   // topbar'da 7 ta ikonka bor edi va telefonda ular bir-biriga tiqilib
@@ -1207,6 +1291,8 @@
     // eksperimental metodi orqali keladi va har safar so'rash keraksiz.
     renderRateLimits();
     send({ type: 'get_rate_limits' });
+    loadAccountsRow();
+    loadTelegramRow();
   }
 
   function doCloseSettings() {
@@ -1239,6 +1325,9 @@
     if (activeTab && activeTab.dataset.tab === 'bots') {
       loadBotList();
       startBotPolling();
+    } else if (activeTab && activeTab.dataset.tab === 'status') {
+      loadStatus();
+      startStatusPolling();
     }
   }
 
@@ -1248,6 +1337,7 @@
     drawerOverlay.classList.remove('show');
     setTimeout(() => drawerOverlay.classList.add('hidden'), 180);
     stopBotPolling();
+    stopStatusPolling();
   }
 
   function closeDrawer() {
@@ -1260,6 +1350,25 @@
   });
   drawerCloseBtn.addEventListener('click', closeDrawer);
   drawerOverlay.addEventListener('click', closeDrawer);
+
+  // ---------------- klaviatura qisqa yo'llari (kompyuterda) ----------------
+  // Ctrl+, / Cmd+, — sozlamalar (Claude.ai'dagi bilan bir xil odat).
+  // Ctrl+. / Cmd+. — fayllar va loyihalar paneli. Ikkalasi ham brauzerning
+  // standart qisqa yo'llari bilan to'qnashmaydi. Matn maydoniga yozayotganda
+  // ham ishlaydi — Ctrl/Cmd bosilgan holda vergul/nuqta odatiy matn
+  // kiritishda deyarli ishlatilmaydi.
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.key === ',') {
+      e.preventDefault();
+      if (settingsSheet.classList.contains('open')) closeSettings();
+      else openSettings();
+    } else if (e.key === '.') {
+      e.preventDefault();
+      if (drawer.classList.contains('open')) closeDrawer();
+      else { openDrawer(); fetchProjects(); }
+    }
+  });
 
   // ---------------- composer attachments (rasm / fayl biriktirish) ----------------
 
@@ -1403,7 +1512,11 @@
       if (panelStatus) panelStatus.classList.toggle('hidden', tab !== 'status');
       if (tab === 'files') { currentDir = '.'; loadFiles(); }
       if (tab === 'bots') { loadBotList(); startBotPolling(); } else { stopBotPolling(); }
-      if (tab === 'status') loadStatus();
+      // VPS holati Claude'siz, to'g'ridan-to'g'ri o'qiladi (0 token) — shuning
+      // uchun "botlar" tabidagi kabi faqat shu tab ko'rinib turganda avtomatik
+      // yangilanadi (ortiqcha so'rov/yuklama bermasin uchun tab yopilganda
+      // to'xtaydi).
+      if (tab === 'status') { loadStatus(); startStatusPolling(); } else { stopStatusPolling(); }
     });
   });
 
@@ -1942,6 +2055,27 @@
     if (botPollTimer) { clearInterval(botPollTimer); botPollTimer = null; }
   }
 
+  // VPS holati (protsessor/xotira/disk/xavfsizlik) — Claude'siz, to'g'ridan-to'g'ri
+  // o'qiladi (0 token sarflanadi), shuning uchun "botlar" tabi bilan bir xil
+  // naqshda avtomatik yangilanadi: faqat shu tab ko'rinib turganda (10s),
+  // drawer yopilsa yoki boshqa tabga o'tilsa to'xtaydi.
+  function startStatusPolling() {
+    stopStatusPolling();
+    statusPollTimer = setInterval(() => loadStatus(true), 5000);
+  }
+
+  function stopStatusPolling() {
+    if (statusPollTimer) { clearInterval(statusPollTimer); statusPollTimer = null; }
+  }
+
+  // Qo'lda "hozir yangilash" — avtomatik yangilanishni (5s) kutmasdan.
+  if (statusRefreshBtn) {
+    statusRefreshBtn.addEventListener('click', () => {
+      statusRefreshBtn.classList.add('spin');
+      loadStatus(false).finally(() => statusRefreshBtn.classList.remove('spin'));
+    });
+  }
+
   // Restart soni shu chegaradan oshsa ogohlantiramiz. Avval bu shunchaki
   // raqam edi va ko'zga tashlanmasdi — natijada `zayafka-bot`ning 139 ta
   // restarti (boshqalarda 2-13) oylab sezilmay ketishi mumkin edi.
@@ -1995,7 +2129,10 @@
           <button type="button" class="bot-stop-btn" title="To'xtatish">to'xtatish</button>
         </div>`;
       row.querySelector('.bot-name').textContent = p.name;
-      row.querySelector('.bot-ns').textContent = p.namespace && p.namespace !== 'default' ? `(${p.namespace})` : '';
+      // Qaysi PM2 muhitiga tegishli (poster, rasm, tgbots...) — root'niki belgisiz.
+      row.querySelector('.bot-ns').textContent = p.owner && p.owner !== 'root'
+        ? `(${p.owner})`
+        : (p.namespace && p.namespace !== 'default' ? `(${p.namespace})` : '');
       row.querySelector('.bot-restart-btn').addEventListener('click', async () => {
         const ok = await confirmDialog({
           title: `"${p.name}" ni qayta ishga tushirish`,
@@ -2115,8 +2252,12 @@
       </div>`;
   }
 
-  async function loadStatus() {
-    statusBody.innerHTML = '<div class="empty-hint">Yuklanmoqda…</div>';
+  // `silent` — avtomatik (fon) yangilanishda `true`: raqamlarni "Yuklanmoqda…"
+  // bilan bir lahzaga yashirmaydi (har 10 soniyada miltillab turmasin uchun).
+  // Birinchi ochilishda/qo'lda chaqirilganda `false` — darhol tushunarli
+  // bo'lishi uchun joy-tutuvchi ko'rsatiladi.
+  async function loadStatus(silent) {
+    if (!silent) statusBody.innerHTML = '<div class="empty-hint">Yuklanmoqda…</div>';
     let s;
     try {
       const res = await fetch('/api/status');

@@ -5,6 +5,7 @@ const auditLog = require('./auditLog');
 const { isAutoApprovable } = require('./bashPolicy');
 const { writeJsonAtomic, readJson } = require('./atomicFile');
 const config = require('./config');
+const telegramTool = require('./telegramTool');
 
 // Tool calls that are read-only / low-risk are auto-approved so a phone
 // session isn't interrupted by a permission prompt on every file read.
@@ -15,6 +16,18 @@ const SAFE_TOOLS = new Set(['Read', 'Grep', 'Glob', 'TodoWrite']);
 // ("avto" rejim) — file-edit tools, plus Bash commands that pass the
 // allowlist+denylist policy in `bashPolicy.js`. Anything else still asks.
 const EDIT_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
+
+// VPS'ning tashqi tarmog'i vaqti-vaqti bilan uziladi (`vps_net_check` logida
+// tasdiqlangan — "Connection reset by peer"/timeout, barcha botlarda
+// baravar). Aynan shu payt Anthropic bilan ulanish uzilsa, `for await (const
+// message of q)` hech qanday xato tashlamasdan abadiy kutib qolishi mumkin —
+// `busy` holati abadiy `true`da qotib qoladi va telefon ekranida "generating"
+// hech qachon tugamaydi (qayta ulanish ham yordam bermaydi, chunki server
+// HAQIQATAN hali band). Bu soat har qanday SDK xabari kelganda (hatto
+// oraliq tool_use/tool_result bo'lsa ham) qayta ishga tushiriladi — shuning
+// uchun sekin lekin DAVOM etayotgan vazifalar (masalan uzoq bash buyrug'i)
+// noto'g'ri to'xtatilmaydi, faqat chindan HECH NARSA kelmay qolgan hollar.
+const BUSY_WATCHDOG_MS = Number(process.env.BUSY_WATCHDOG_MS) || 10 * 60 * 1000;
 
 // Muloqot uslubi ko'rsatmasi — har bir sessiyaning tizim promptiga
 // qo'shiladi (`systemPrompt.append`).
@@ -199,6 +212,8 @@ function createSession(projectId, cwd, description, botName) {
   const messageQueue = [];
   let resolveNext = null;
   let busy = false;
+  let watchdogTimer = null;
+  let watchdogFired = false;
   let cwdResolved = cwd;
   let sdkSessionId = (savedMeta && savedMeta.sdkSessionId) || null;
   // rootweb instansiyasi standart ravishda "avto" (acceptEdits) rejimda
@@ -227,6 +242,36 @@ function createSession(projectId, cwd, description, botName) {
       resolveNext = null;
       r();
     }
+  }
+
+  function disarmWatchdog() {
+    if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
+  }
+
+  // Har safar chaqirilganda eskisini bekor qilib, yangi muddatdan sanashni
+  // boshlaydi — ya'ni "oxirgi faollikdan buyon" o'tgan vaqtni o'lchaydi,
+  // "navbat boshidan buyon" emas.
+  function armWatchdog() {
+    disarmWatchdog();
+    watchdogTimer = setTimeout(() => {
+      if (!busy) return;
+      busy = false;
+      watchdogFired = true;
+      emit({
+        type: 'error',
+        message: `Claude ${Math.round(BUSY_WATCHDOG_MS / 60000)} daqiqadan beri javob bermayapti — tarmoq uzilishi bo'lishi mumkin. Jarayon to'xtatildi, qaytadan yozib ko'ring.`,
+      });
+      try { session.close(); } catch { /* allaqachon o'lgan bo'lishi mumkin */ }
+      // `clearSessionMeta` CHAQIRILMAYDI — bu shunchaki vaqtinchalik tarmoq
+      // uzilishi, suhbat tarixi buzilmagan. Faqat band bo'lib qolgan
+      // sessiya xotiradan olib tashlanadi; saqlangan tarix+sdkSessionId
+      // joyida qoladi, keyingi ulanish o'sha suhbatni xuddi shu joyidan
+      // davom ettiradi (pastdagi catch blokidagi izohga ham qarang).
+      if (sessions.get(projectId) === session) {
+        sessions.delete(projectId);
+      }
+    }, BUSY_WATCHDOG_MS);
+    if (watchdogTimer.unref) watchdogTimer.unref();
   }
 
   function broadcast(event) {
@@ -316,6 +361,12 @@ function createSession(projectId, cwd, description, botName) {
       // and self-healing (cleared below) if the saved id ever fails to
       // resume — so a bad/expired pointer can't wedge the project forever.
       ...(savedMeta && savedMeta.sdkSessionId ? { resume: savedMeta.sdkSessionId } : {}),
+      // "telegramga yubor" chatda aytilganda Claude shu toolni chaqiradi —
+      // fayl yo'li shu sessiyaning `cwd`siga nisbatan hal qilinadi
+      // (`telegramTool.js`). Boshqa har qanday tool kabi pastdagi
+      // `canUseTool`dan o'tadi — avto-ruxsat ro'yxatida yo'q, shuning uchun
+      // doim so'raladi.
+      mcpServers: { telegram: telegramTool.createMcpServer(cwd) },
       canUseTool: async (toolName, input, opts) => {
         // AskUserQuestion isn't a real side-effecting tool — its whole job is
         // collecting a structured answer from the human, so `canUseTool` IS
@@ -352,6 +403,8 @@ function createSession(projectId, cwd, description, botName) {
   });
 
   function handleSdkMessage(message) {
+    // Har qanday xabar — stream hali tirik, hali chindan ishlayapti degani.
+    armWatchdog();
     switch (message.type) {
       case 'system':
         if (message.subtype === 'init') {
@@ -402,6 +455,7 @@ function createSession(projectId, cwd, description, botName) {
       }
       case 'result':
         busy = false;
+        disarmWatchdog();
         // Har bir navbat uchun token hisobini audit-logga yozamiz.
         //
         // Nega: "oddiy vazifa uchun limitning 30% i ketdi" degan holatni
@@ -442,14 +496,34 @@ function createSession(projectId, cwd, description, botName) {
       }
     } catch (err) {
       busy = false;
-      emit({ type: 'error', message: String((err && err.message) || err) });
+      disarmWatchdog();
+      // Agar bu soat (`armWatchdog`) allaqachon xato chiqarib `session.close()`
+      // chaqirgan bo'lsa, shu yopilish aynan shu catch'ni ham ishga tushiradi —
+      // ikkinchi marta bir xil xatoni klientga qayta yubormaymiz.
+      if (!watchdogFired) {
+        emit({ type: 'error', message: String((err && err.message) || err) });
+      }
       // Self-heal: drop the broken session so the next attach (reconnect or
       // project switch) transparently starts a fresh one instead of
-      // pushing messages into a conversation that has already died. Also
-      // drop the persisted sdkSessionId — if `resume` itself is what failed
-      // (deleted/corrupted transcript), keeping it would just repeat the
-      // same failure forever; the next getOrCreateSession() should start
-      // clean instead of retrying a doomed resume.
+      // pushing messages into a conversation that has already died.
+      //
+      // ⚠️ 2026-10-23'gacha bu yerda `clearSessionMeta(projectId)` ham
+      // chaqirilardi — "agar resume'ning o'zi xato bo'lsa (buzilgan
+      // transkript), eski sdkSessionId'ni saqlash xatoni abadiy
+      // takrorlaydi" degan mulohaza bilan. Amalda bu `for await` ichida
+      // tutilgan HAR QANDAY xatoda ishga tushardi — shu jumladan VPS
+      // tarmog'ining oddiy, vaqtinchalik uzilishlarida ham
+      // (`vps_net_check` logida tasdiqlangan: "Connection reset by
+      // peer"/timeout, kuniga yuzlab marta). Natijada tarmoq bir soniyaga
+      // uzilib ulansa ham, foydalanuvchining BUTUN suhbat tarixi diskdan
+      // butunlay o'chib ketardi ("hisob" loyihasida bir necha marta
+      // kuzatilgan "chat o'zidan-o'zi tozalanib ketyapti" shikoyati —
+      // aynan shu sabab edi). Endi faqat xotiradagi (band/o'lik) sessiya
+      // olib tashlanadi — saqlangan tarix VA sdkSessionId diskda qoladi,
+      // keyingi ulanish o'sha suhbatni xuddi shu joyidan (Anthropic
+      // tarafida ham) davom ettiradi. Haqiqatan buzilgan/eskirgan resume
+      // juda kam uchraydi — bunday holatda keyingi xabar yana xato
+      // ko'rsatadi (jim qolib ketmaydi), lekin tarix saqlanib qoladi.
       // Guard: only touch the map if IT STILL POINTS TO THIS SESSION.
       // resetSession() below can already have swapped in a brand-new
       // session (with a brand-new `q`) for the same projectId before this
@@ -458,7 +532,6 @@ function createSession(projectId, cwd, description, botName) {
       // it too instead of the one that actually errored.
       if (sessions.get(projectId) === session) {
         sessions.delete(projectId);
-        clearSessionMeta(projectId);
       }
     }
   })();
@@ -472,6 +545,7 @@ function createSession(projectId, cwd, description, botName) {
       // faqat ulanishda chaqiriladi, suhbat davomida emas.
       touchSession(projectId);
       busy = true;
+      armWatchdog();
       // Only base64 image bytes go into the live SDK message — history just
       // remembers how many there were, so replay on reconnect stays cheap
       // and MAX_HISTORY doesn't fill up with megabytes of pixel data.
@@ -517,7 +591,7 @@ function createSession(projectId, cwd, description, botName) {
     // forcefully ends the query and kills the underlying `claude` subprocess.
     // Used by resetSession() ("chatni tozalash") so the old process doesn't
     // linger forever as an orphan after the map entry is dropped.
-    close() { try { q.close(); } catch { /* noop */ } },
+    close() { disarmWatchdog(); try { q.close(); } catch { /* noop */ } },
     // Bu sessiya almashtirilayotganini unga ulangan BOSHQA klientlarga
     // bildiradi.
     //
@@ -638,6 +712,24 @@ const idleSweep = setInterval(() => {
 }, IDLE_SWEEP_MS);
 if (idleSweep.unref) idleSweep.unref();
 
+// Hisob almashtirilganda (`accounts.js`dagi `switchTo`) chaqiriladi — ochiq
+// `claude` subprocesslar login paytida ESKI tokenni xotirada ushlab turadi,
+// fayl almashtirilsa ham ULARGA tegmaydi. Shuning uchun barchasini majburan
+// yopamiz, keyingi `getOrCreateSession()` yangi (hozir jonli faylda turgan)
+// hisob bilan toza sessiya ochadi. Band (ish bajarayotgan) sessiyalar
+// `evictSession` ichidagi qoida bo'yicha o'tkazib yuboriladi — ular hali
+// eski hisobda davom etadi, chaqiruvchi (`index.js`) `skipped` sonini
+// foydalanuvchiga ko'rsatadi.
+function evictAllSessions(reason) {
+  let evicted = 0;
+  let skipped = 0;
+  for (const id of [...sessions.keys()]) {
+    if (evictSession(id, reason)) evicted += 1;
+    else skipped += 1;
+  }
+  return { evicted, skipped };
+}
+
 function getOrCreateSession(projectId, cwd, description, botName) {
   touchSession(projectId);
   const existing = sessions.get(projectId);
@@ -684,4 +776,4 @@ function getStatus(projectId) {
 
 // `extractToolOutput`/`clampOutput` test uchun ham eksport qilinadi
 // (`test/toolOutput.test.js`) — ular tool natijasi ko'rsatilishining asosi.
-module.exports = { getOrCreateSession, getStatus, resetSession, extractToolOutput, clampOutput };
+module.exports = { getOrCreateSession, getStatus, resetSession, evictAllSessions, extractToolOutput, clampOutput };

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Telegram · Claude Code Web</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#262624">
+<style>
+  .auth-wrap { max-width: 640px; margin: 0 auto; padding: 24px 16px calc(24px + var(--safe-bottom)); overflow-y: auto; height: 100%; }
+  .auth-card { background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; }
+  .auth-card h2 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
+  .auth-card p { margin: 4px 0; font-size: 13px; }
+  .auth-btn { background: var(--accent); color: #fff; border: none; border-radius: var(--radius-sm); padding: 10px 16px; font-family: var(--sans); font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color .12s ease; }
+  .auth-btn:disabled { opacity: 0.5; cursor: default; }
+  .auth-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+  .auth-btn.secondary { background: none; border: 1px solid var(--border-strong); color: var(--text); }
+  @media (hover: hover) and (pointer: fine) {
+    .auth-btn:hover:not(:disabled) { background: var(--accent-bright); }
+    .auth-btn.secondary:hover:not(:disabled) { background: var(--bg-elev-2); }
+  }
+  .auth-input-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .auth-input-row input { flex: 1; background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; color: var(--text); font-family: var(--sans); font-size: 14px; min-width: 220px; }
+  .auth-status { font-size: 12px; margin-top: 8px; }
+  .auth-status.ok { color: var(--ok); }
+  .auth-status.err { color: var(--danger); }
+  .back-link { display: inline-block; margin-bottom: 16px; color: var(--text-dim); text-decoration: none; font-size: 13px; }
+  .acct-info { font-size: 13px; line-height: 1.5; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <div class="auth-wrap">
+    <a class="back-link" href="/">&larr; orqaga</a>
+
+    <div class="auth-card">
+      <h2>Telegram'ga yuborish</h2>
+      <p class="dim">Bot tokeni va admin chat ID kiritilgach, chatda Claude'ga "telegramga yubor" deyilganda shu bot orqali adminga fayl/matn yuboriladi.</p>
+      <div class="acct-info" id="statusInfo">Yuklanmoqda…</div>
+      <form id="telegramForm">
+        <div class="auth-input-row">
+          <input type="text" id="botToken" placeholder="Bot tokeni (masalan 123456:AAxx...)" autocomplete="off">
+        </div>
+        <div class="auth-input-row">
+          <input type="text" id="adminId" placeholder="Admin chat ID (masalan 7586510077)" autocomplete="off">
+        </div>
+        <div class="auth-input-row">
+          <button class="auth-btn" type="submit">Saqlash</button>
+          <button class="auth-btn secondary" type="button" id="testBtn">Test xabar yubor</button>
+        </div>
+      </form>
+      <div id="statusMsg" class="auth-status dim"></div>
+    </div>
+
+    <div class="auth-card">
+      <h2>Qanday ishlaydi</h2>
+      <p class="dim">
+        1. Telegramda @BotFather'ga yozib yangi bot yaratasiz, u sizga tokenni beradi.<br>
+        2. Yaratilgan botingizga shaxsan /start deb yozing (aks holda bot sizga xabar yubora olmaydi).<br>
+        3. Admin chat ID — bu sizning shaxsiy Telegram ID'ingiz (masalan @userinfobot orqali bilib olish mumkin).<br>
+        4. Saqlagandan keyin "Test xabar yubor" bilan ishlashini tekshiring.
+      </p>
+    </div>
+  </div>
+
+  <script src="/telegram.js"></script>
+</body>
+</html>

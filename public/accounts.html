@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Claude hisoblari · Claude Code Web</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#262624">
+<style>
+  .auth-wrap { max-width: 640px; margin: 0 auto; padding: 24px 16px calc(24px + var(--safe-bottom)); overflow-y: auto; height: 100%; }
+  .auth-card { background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; }
+  .auth-card h2 { margin: 0 0 8px; font-size: 15px; color: var(--text); }
+  .auth-card p { margin: 4px 0; font-size: 13px; }
+  .auth-btn { background: var(--accent); color: #fff; border: none; border-radius: var(--radius-sm); padding: 10px 16px; font-family: var(--sans); font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color .12s ease; }
+  .auth-btn:disabled { opacity: 0.5; cursor: default; }
+  .auth-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+  .auth-btn.secondary { background: none; border: 1px solid var(--border-strong); color: var(--text); }
+  .auth-btn.small { padding: 6px 10px; font-size: 12px; }
+  @media (hover: hover) and (pointer: fine) {
+    .auth-btn:hover:not(:disabled) { background: var(--accent-bright); }
+    .auth-btn.secondary:hover:not(:disabled) { background: var(--bg-elev-2); }
+  }
+  .auth-link-box { word-break: break-all; background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; margin: 10px 0; font-size: 12px; }
+  .auth-link-box a { color: var(--accent-bright); }
+  .auth-input-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .auth-input-row input { flex: 1; background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; color: var(--text); font-family: var(--sans); font-size: 14px; }
+  .auth-output { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; max-height: 240px; overflow-y: auto; font-family: var(--mono); }
+  .auth-status { font-size: 12px; margin-top: 8px; }
+  .auth-status.ok { color: var(--ok); }
+  .auth-status.err { color: var(--danger); }
+  .back-link { display: inline-block; margin-bottom: 16px; color: var(--text-dim); text-decoration: none; font-size: 13px; }
+  .acct-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .acct-info { font-size: 13px; line-height: 1.5; }
+  .acct-email { color: var(--text); font-weight: 600; }
+  .acct-badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: middle; }
+  .acct-badge.active { background: var(--ok); color: #06281a; }
+  .acct-badge.plan { background: var(--bg-elev-2); color: var(--text-dim); border: 1px solid var(--border); }
+  .acct-reconnect { font-size: 12px; color: var(--text-dim); text-decoration: underline; cursor: pointer; background: none; border: none; padding: 0; margin-top: 6px; display: inline-block; }
+</style>
+</head>
+<body>
+  <div class="auth-wrap">
+    <a class="back-link" href="/">&larr; orqaga</a>
+
+    <div class="auth-card">
+      <h2>Hisob A</h2>
+      <p class="dim">Birinchi Claude hisobi/obuna.</p>
+      <div class="acct-row">
+        <div class="acct-info" id="infoA">Yuklanmoqda…</div>
+        <div id="actionsA"></div>
+      </div>
+      <button type="button" class="acct-reconnect hidden" id="reconnectA">qayta ulash (boshqa hisob bilan)</button>
+    </div>
+
+    <div class="auth-card">
+      <h2>Hisob B</h2>
+      <p class="dim">Ikkinchi Claude hisobi/obuna.</p>
+      <div class="acct-row">
+        <div class="acct-info" id="infoB">Yuklanmoqda…</div>
+        <div id="actionsB"></div>
+      </div>
+      <button type="button" class="acct-reconnect hidden" id="reconnectB">qayta ulash (boshqa hisob bilan)</button>
+    </div>
+
+    <div class="auth-card hidden" id="loginCard">
+      <h2 id="loginTitle">Hisobni ulash</h2>
+      <p class="dim">Havolani ochib, kerakli Claude hisobingiz (Google/Gmail) bilan tasdiqlagach chiqqan kodni shu yerga joylashtiring.</p>
+      <div id="linkArea"></div>
+      <div class="auth-input-row">
+        <input type="text" id="codeInput" placeholder="kod (masalan: XXXX#YYYY)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="auth-btn" id="submitBtn" type="button">Yuborish</button>
+      </div>
+      <div id="statusMsg" class="auth-status dim"></div>
+      <div class="auth-output" id="output"></div>
+    </div>
+  </div>
+
+  <script src="/accounts.js"></script>
+</body>
+</html>

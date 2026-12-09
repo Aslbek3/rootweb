@@ -250,6 +250,10 @@ button.icon-btn, a.icon-btn {
 }
 button.icon-btn:active, a.icon-btn:active { background: var(--bg-elev-2); color: var(--text); }
 
+/* "Hozir yangilash" tugmasi bosilganda qisqa aylanish — "holat" paneli */
+@keyframes rw-spin { to { transform: rotate(360deg); } }
+.icon-btn.spin svg { animation: rw-spin .6s linear; }
+
 @media (hover: hover) and (pointer: fine) {
   button.icon-btn:hover, a.icon-btn:hover { background: var(--bg-elev-2); color: var(--text); }
   button.icon-btn.project-del:hover { color: var(--danger); }
@@ -1695,6 +1699,12 @@ pre.has-copy .copy-btn {
   color: var(--text-dim);
   padding: 0 4px 8px;
 }
+
+/* Sarlavha + "hozir yangilash" tugmasi bir qatorda (masalan "Obuna limiti") */
+.settings-group-title-row { display: flex; align-items: center; justify-content: space-between; }
+.settings-group-title-row .settings-group-title { padding-bottom: 4px; }
+.settings-group-title-row .icon-btn { width: 28px; height: 28px; }
+.settings-group-title-row .icon-btn svg { width: 14px; height: 14px; }
 
 .settings-row {
   display: flex;
