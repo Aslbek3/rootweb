@@ -306,9 +306,20 @@
     return html;
   }
 
-  function addBubble(role, text, attachments) {
+  // Pufakchaning XOM (render qilinmagan) matni — nusxa tugmasi markdown'ni
+  // o'zgartirmasdan, aynan Claude yozgan/foydalanuvchi yuborgan ko'rinishda
+  // nusxalashi uchun. `.line` elementiga bog'langan, element o'chsa o'zi
+  // tozalanadi.
+  const rawTextOf = new WeakMap();
+
+  // opts: { msgId, status, raw } — `raw` berilmasa `text` ishlatiladi.
+  // `status` faqat foydalanuvchi xabarlari uchun (🕓 / ✓ / ✓✓ / ⚠️).
+  function addBubble(role, text, attachments, opts) {
+    opts = opts || {};
     const wrap = document.createElement('div');
     wrap.className = `line ${role}`;
+    if (opts.msgId) wrap.dataset.msgId = opts.msgId;
+    rawTextOf.set(wrap, opts.raw != null ? opts.raw : text);
     const marker = document.createElement('span');
     marker.className = 'marker';
     marker.textContent = role === 'user' ? '❯' : '·';
@@ -336,11 +347,92 @@
     textEl.innerHTML = renderMarkdown(text);
     attachCodeCopyButtons(textEl);
     content.appendChild(textEl);
+
+    // Pastki qator: nusxa tugmasi (+ foydalanuvchi xabarida holat belgisi).
+    const meta = document.createElement('div');
+    meta.className = 'msg-meta';
+    meta.appendChild(makeCopyBtn(() => rawTextOf.get(wrap) || ''));
+    if (role === 'user' && opts.msgId) {
+      // Katta (rasmli) xabar brauzerdan chiqib ketguncha ko'rinadi.
+      const up = document.createElement('span');
+      up.className = 'msg-upload';
+      up.textContent = 'yuklanmoqda…';
+      meta.appendChild(up);
+      const st = document.createElement('span');
+      st.className = 'msg-status';
+      meta.appendChild(st);
+    }
+    content.appendChild(meta);
+
     wrap.appendChild(marker);
     wrap.appendChild(content);
     messagesEl.appendChild(wrap);
+    if (opts.status) setLineStatus(wrap, opts.status);
     scrollToBottom();
     return content;
+  }
+
+  // ---------------- xabar holati: 🕓 → ✓ → ✓✓ / ⚠️ ----------------
+  //   sending   — yuborilmoqda (serverdan tasdiq kutilmoqda)
+  //   acked     — serverga yetdi (`chat_ack` yoki `user_message` keldi)
+  //   delivered — Claude jarayoni oldi (`user_delivered`) VA navbatda emas
+  //   failed    — 2 marta qayta urinishdan keyin ham tasdiq kelmadi
+  // Holat hech qachon pasaymaydi (masalan kech kelgan ack ✓✓ ni ✓ ga
+  // tushirmaydi) — faqat "failed" qo'lda qayta yuborishda "sending"ga qaytadi.
+  const STATUS_RANK = { sending: 1, failed: 1, acked: 2, delivered: 3 };
+
+  function findLine(msgId) {
+    if (!msgId) return null;
+    return messagesEl.querySelector(`.line[data-msg-id="${CSS.escape(msgId)}"]`);
+  }
+
+  function setLineStatus(line, status, force) {
+    if (!line) return;
+    const el = line.querySelector('.msg-status');
+    if (!el) return;
+    const cur = line.dataset.status;
+    if (!force && cur && STATUS_RANK[cur] > STATUS_RANK[status]) return;
+    line.dataset.status = status;
+    el.className = `msg-status ${status}`;
+    el.textContent = '';
+    if (status === 'sending') {
+      el.textContent = '🕓';
+      el.title = 'Yuborilmoqda…';
+    } else if (status === 'acked') {
+      el.textContent = '✓';
+      el.title = 'Serverga yetdi';
+    } else if (status === 'delivered') {
+      el.textContent = '✓✓';
+      el.title = 'Claude oldi';
+    } else if (status === 'failed') {
+      el.title = '';
+      const entry = outbox.get(line.dataset.msgId);
+      const label = document.createElement('span');
+      label.textContent = entry && entry.needsImages ? '⚠️ Rasm qayta biriktirilsin' : '⚠️ Yetmadi';
+      el.appendChild(label);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'msg-retry';
+      retry.textContent = entry && entry.needsImages ? 'Matnni yuborish' : 'Qayta yuborish';
+      retry.addEventListener('click', () => retryOutgoing(line.dataset.msgId));
+      el.appendChild(retry);
+      const drop = document.createElement('button');
+      drop.type = 'button';
+      drop.className = 'msg-retry msg-drop';
+      drop.textContent = '✕';
+      drop.title = 'Bekor qilish';
+      drop.addEventListener('click', () => dropOutgoing(line.dataset.msgId));
+      el.appendChild(drop);
+    }
+  }
+
+  // ✓✓ faqat ikkala shart bajarilganda: server "Claude oldi" dedi VA xabar
+  // klientdagi "navbatda" holatidan chiqqan (server SDK'ga xabarni joriy
+  // navbat tugashini kutmasdan uzatadi — `sessionManager.js`ga qara).
+  function maybeDelivered(line) {
+    if (line && line.dataset.delivered === '1' && !line.classList.contains('queued')) {
+      setLineStatus(line, 'delivered');
+    }
   }
 
   function addSystemNote(text) {
@@ -724,17 +816,54 @@
     scrollToBottom();
   }
 
+  // ---------------- faollik ko'rsatkichi ----------------
+  // "generating" yonida "oxirgi faollik: Ns oldin" — serverdan har qanday
+  // mazmunli voqea kelganda nolga tushadi. 60s'dan oshsa sariq: bu "Claude
+  // jim, lekin hali ishlayapti (uzoq buyruq)" yoki "nimadir qotdi" degan
+  // signal — foydalanuvchi endi ko'r-ko'rona kutmaydi.
+  const ACTIVITY_STALE_SEC = 60;
+  // Bular Claude'ning ishi haqida hech narsa demaydi — hisobga olinmaydi.
+  const NON_ACTIVITY_EVENTS = new Set(['pong', 'chat_ack', 'rate_limit_data', 'rx']);
+  let lastActivityAt = Date.now();
+
+  function formatAgo(sec) {
+    if (sec < 60) return `${sec}s`;
+    const m = Math.floor(sec / 60);
+    return `${m} daq ${sec % 60}s`;
+  }
+
+  function updateActivityLabel() {
+    if (!typingEl) return;
+    const label = typingEl.querySelector('.activity');
+    if (!label) return;
+    const sec = Math.max(0, Math.floor((Date.now() - lastActivityAt) / 1000));
+    label.textContent = `oxirgi faollik: ${formatAgo(sec)} oldin`;
+    typingEl.classList.toggle('stale', sec >= ACTIVITY_STALE_SEC);
+  }
+  setInterval(updateActivityLabel, 1000);
+
   function showTyping() {
     if (typingEl) return;
     typingEl = document.createElement('div');
     typingEl.className = 'typing';
-    typingEl.innerHTML = '<span class="dim">generating</span><span class="cursor-blink">▋</span>';
+    typingEl.innerHTML = '<span class="dim">generating</span><span class="cursor-blink">▋</span><span class="activity"></span>';
     messagesEl.appendChild(typingEl);
+    updateActivityLabel();
     scrollToBottom();
   }
 
   function hideTyping() {
     if (typingEl) { typingEl.remove(); typingEl = null; }
+  }
+
+  // Avval assistant/tool voqeasida indikator butunlay olib tashlanardi va
+  // navbat tugaguncha qaytib chiqmasdi — ya'ni aynan Claude uzoq jim
+  // qolgan paytda ekranda hech qanday "ishlayapti" belgisi bo'lmasdi.
+  // Endi band bo'lsa indikator har doim eng pastga ko'chiriladi.
+  function showTypingAtEnd() {
+    if (!busy) return;
+    if (typingEl && typingEl !== messagesEl.lastElementChild) hideTyping();
+    showTyping();
   }
 
   function setBusy(v) {
@@ -759,17 +888,309 @@
     return false;
   }
 
-  // Ulanish uzilib qayta tiklanganda (telefonda tez-tez: ekran o'chishi,
-  // ilova fonga ketishi, Wi-Fi/mobil tarmoq almashishi) yuborib
-  // ulgurmagan xabarlar shu yerda kutadi, ulanish ochilishi bilan
-  // avtomatik qayta yuboriladi.
-  let offlineQueue = [];
+  // ---------------- chiquvchi xabarlar (outbox) ----------------
+  //
+  // MUAMMO edi: xabar yuborilganda ba'zan "generating"da qotib qolardi, F5
+  // bosilsa xabar umuman ketmagan bo'lib chiqardi. Sabablar: telefondagi
+  // "zombi" ulanish (`readyState === 1`, lekin `ws.send` jimgina yo'qoladi),
+  // serverdan tasdiq (ack) yo'qligi, va avvalgi `offlineQueue` faqat
+  // xotirada yashagani (F5 da yo'qolardi).
+  //
+  // Endi har bir xabar serverdan `chat_ack` olmaguncha shu yerda turadi va
+  // localStorage'ga ham yoziladi (rasmlarsiz — ular katta). 5s ichida ack
+  // kelmasa ulanish majburan qayta ochiladi va xabar qayta yuboriladi;
+  // server bir xil `id`ni ikkinchi marta ishlamaydi (`chatHandler.js`).
+  const ACK_TIMEOUT_MS = 5000;
+  const MAX_RETRIES = 2;
+  const OUTBOX_KEY = 'rootwebOutbox';
+  const OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+  const outbox = new Map(); // id -> entry
+  // Oxirgi `session_state` qaysi loyihaniki — yangi xabar shu loyihaga
+  // tegishli deb saqlanadi va faqat shu loyihaga qayta yuboriladi.
+  let sessionProjectId = null;
+
+  function persistOutbox() {
+    try {
+      const list = [...outbox.values()].map((e) => ({
+        id: e.id, projectId: e.projectId, text: e.payload.text, displayText: e.displayText,
+        imageCount: e.imageCount, failed: e.status === 'failed', ts: e.ts,
+      }));
+      if (list.length) localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
+      else localStorage.removeItem(OUTBOX_KEY);
+    } catch { /* localStorage to'la yoki taqiqlangan — xotirada baribir bor */ }
+  }
+
+  // F5 dan keyin: ack olmagan xabarlar tiklanadi va o'z loyihasining
+  // `session_state`i kelganda avtomatik qayta yuboriladi. Rasmli xabarning
+  // rasmlari saqlanmagan — u "rasm qayta biriktirilsin" deb to'xtatib
+  // qo'yiladi (rasmsiz yuborish Claude'ni chalg'itishi mumkin).
+  function loadOutbox() {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch { list = []; }
+    if (!Array.isArray(list)) return;
+    const now = Date.now();
+    for (const it of list) {
+      if (!it || typeof it.id !== 'string' || typeof it.text !== 'string') continue;
+      if (now - (it.ts || 0) > OUTBOX_MAX_AGE_MS) continue;
+      const needsImages = (it.imageCount || 0) > 0;
+      outbox.set(it.id, {
+        id: it.id,
+        projectId: it.projectId || null,
+        payload: { type: 'chat', id: it.id, text: it.text, images: [] },
+        displayText: it.displayText || it.text,
+        imageCount: it.imageCount || 0,
+        needsImages,
+        status: (it.failed || needsImages) ? 'failed' : 'sending',
+        retries: 0,
+        timer: null,
+        ts: it.ts || now,
+      });
+    }
+    persistOutbox();
+  }
+  loadOutbox();
+
+  function bubbleTextFor(entry) {
+    const note = entry.imageCount ? ` [+${entry.imageCount} rasm]` : '';
+    return entry.displayText + note;
+  }
+
+  // Xabarni (qayta) yuboradi. Ulanish yo'q bo'lsa 🕓 holatida qoladi va
+  // keyingi `session_state`da avtomatik yuboriladi.
+  //
+  // ⚠️ 5s ack taymeri `ws.send()` zahoti EMAS, xabar brauzerdan to'liq
+  // chiqib ketgach (`bufferedAmount === 0`) boshlanadi. Avval darhol
+  // boshlanardi: rasmli xabar (bir necha MB base64) sekin mobil internetda
+  // 5s'dan ko'p yuklanadi, server esa `chat_ack`ni xabar TO'LIQ kelgach
+  // yuboradi — natijada yuklash yarmida `forceReconnect` bilan uzilardi,
+  // qayta urinish ham uzilardi va telefondan rasm yuborib bo'lmasdi.
+  function sendOutgoing(entry) {
+    entry.status = 'sending';
+    setLineStatus(findLine(entry.id), 'sending', true);
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.ackArmed = false;
+    const sock = ws;
+    if (!send(entry.payload)) return false;
+    // Qaysi soket orqali ketganini eslab qolamiz — `replayOutbox` bir
+    // ulanishda ikki marta kelgan `session_state`da (ulanishdagi standart
+    // loyiha + `switch_project`) bir necha MB'lik xabarni qayta yubormasin.
+    entry.sentSock = sock;
+    watchUpload(entry, sock);
+    return true;
+  }
+
+  // 5s ack taymerini (qayta) boshlaydi.
+  function armAckTimer(entry) {
+    clearTimeout(entry.timer);
+    entry.ackArmed = true;
+    entry.timer = setTimeout(() => onAckTimeout(entry.id), ACK_TIMEOUT_MS);
+  }
+
+  // Server katta xabarni hali qabul qilyapti (`rx`, `index.js`ga qara):
+  // `bufferedAmount` 0 bo'lgan bo'lsa ham ma'lumot OS buferidan sekin
+  // ketayotgan bo'lishi mumkin — ack kutayotgan xabarlarning taymeri
+  // uzaytiriladi va "yuklanmoqda…" saqlanadi.
+  let lastRxAt = 0;
+  function onServerReceiving() {
+    lastRxAt = Date.now();
+    for (const entry of outbox.values()) {
+      if (entry.status !== 'sending') continue;
+      setUploading(entry.id, true);
+      if (entry.ackArmed) armAckTimer(entry);
+    }
+  }
+
+  // Yuklash kuzatuvi: har 250ms `bufferedAmount`ni tekshiradi.
+  //   0 bo'ldi          → hammasi yuborildi, endi 5s ack taymeri;
+  //   kamayib boryapti  → yuklash davom etyapti, ulanishga tegmaymiz;
+  //   15s umuman kamaymadi → haqiqiy zombi ulanish, `onAckTimeout` yo'li
+  //                          (qayta ulanish, urinishlar hisobi bilan);
+  //   soket almashdi    → to'xtaymiz, `replayOutbox` o'zi qayta yuboradi.
+  const UPLOAD_POLL_MS = 250;
+  const UPLOAD_STALL_MS = 15000;
+
+  function setUploading(id, on) {
+    const line = findLine(id);
+    if (line) line.classList.toggle('uploading', !!on);
+  }
+
+  function watchUpload(entry, sock) {
+    let last = sock.bufferedAmount;
+    let lastProgressAt = Date.now();
+    const tick = () => {
+      entry.timer = null;
+      if (outbox.get(entry.id) !== entry || entry.status !== 'sending' || ws !== sock) {
+        setUploading(entry.id, false);
+        return;
+      }
+      const buffered = sock.bufferedAmount;
+      if (buffered === 0) {
+        // "yuklanmoqda…" bu yerda o'chirilmaydi: server `rx` yuborib turgan
+        // bo'lsa yuklash hali davom etyapti — ack kelganda o'chadi.
+        if (Date.now() - lastRxAt > 2000) setUploading(entry.id, false);
+        armAckTimer(entry);
+        return;
+      }
+      if (buffered < last || lastRxAt > lastProgressAt) {
+        lastProgressAt = Date.now();
+      } else if (Date.now() - lastProgressAt >= UPLOAD_STALL_MS) {
+        setUploading(entry.id, false);
+        onAckTimeout(entry.id);
+        return;
+      }
+      // Buferga yangi xabar qo'shilsa qiymat o'sadi — uni yangi boshlang'ich
+      // nuqta qilamiz, aks holda keyingi kamayish "progress" deb sanalmasdi.
+      last = buffered;
+      setUploading(entry.id, true);
+      entry.timer = setTimeout(tick, UPLOAD_POLL_MS);
+    };
+    tick();
+  }
+
+  function onAckTimeout(id) {
+    const entry = outbox.get(id);
+    if (!entry || entry.status !== 'sending') return;
+    entry.timer = null;
+    entry.retries += 1;
+    if (entry.retries > MAX_RETRIES) {
+      entry.status = 'failed';
+      persistOutbox();
+      setLineStatus(findLine(id), 'failed', true);
+      return;
+    }
+    // Ulanish "ochiq" ko'rinsa ham tasdiq kelmadi — zombi ulanish. Qayta
+    // ulanamiz; xabar yangi `session_state` kelganda qayta yuboriladi.
+    forceReconnect();
+  }
+
+  function markAcked(id) {
+    const entry = outbox.get(id);
+    if (entry) {
+      clearTimeout(entry.timer);
+      outbox.delete(id);
+      persistOutbox();
+    }
+    setUploading(id, false);
+    setLineStatus(findLine(id), 'acked');
+  }
+
+  function retryOutgoing(id) {
+    const entry = outbox.get(id);
+    if (!entry) return;
+    entry.retries = 0;
+    entry.needsImages = false; // "Matnni yuborish" — rasmsiz yuboriladi
+    persistOutbox();
+    const line = findLine(id);
+    if (busy && line && !line.classList.contains('queued')) markQueued(line.querySelector('.line-content'), id);
+    if (!sendOutgoing(entry)) addSystemNote("⚠️ Ulanish yo'q — internet tiklangach avtomatik yuboriladi.");
+    setBusy(true);
+  }
+
+  function dropOutgoing(id) {
+    const entry = outbox.get(id);
+    if (entry) clearTimeout(entry.timer);
+    outbox.delete(id);
+    persistOutbox();
+    const line = findLine(id);
+    if (line) line.remove();
+  }
+
+  // `session_state` tarixni chizib bo'lgach chaqiriladi: shu loyihaning ack
+  // olmagan xabarlari tarixda bo'lsa (demak serverga yetgan, faqat ack
+  // yo'qolgan) — outbox'dan olib tashlanadi; bo'lmasa ekranga qayta
+  // chiziladi (DOM endigina tozalangan) va qayta yuboriladi.
+  function replayOutbox(projectId, historyIds) {
+    let resent = false;
+    for (const entry of [...outbox.values()]) {
+      if (entry.projectId && entry.projectId !== projectId) continue;
+      if (!entry.projectId) entry.projectId = projectId;
+      if (historyIds.has(entry.id)) {
+        clearTimeout(entry.timer);
+        outbox.delete(entry.id);
+        continue;
+      }
+      if (!findLine(entry.id)) {
+        addBubble('user', bubbleTextFor(entry), null, { msgId: entry.id, status: entry.status, raw: entry.payload.text });
+      }
+      if (entry.status === 'sending' && entry.sentSock && entry.sentSock === ws) {
+        // Shu ulanish orqali allaqachon yuborilgan va hali kutilmoqda —
+        // faqat holatini qayta ko'rsatamiz.
+        setLineStatus(findLine(entry.id), 'sending', true);
+        resent = true;
+      } else if (entry.status !== 'failed') {
+        if (busy) markQueued(findLine(entry.id).querySelector('.line-content'), entry.id);
+        sendOutgoing(entry);
+        resent = true;
+      }
+    }
+    persistOutbox();
+    return resent;
+  }
+
+  // ---------------- ulanish va heartbeat ----------------
+  //
+  // Klient har 20s'da `{type:'ping'}` yuboradi; 8s ichida javob (yoki
+  // umuman istalgan server xabari) kelmasa ulanish o'lik deb hisoblanadi
+  // va majburan qayta ochiladi. Ilova fonga ketib qaytganda yoki internet
+  // tiklanganda tekshiruv DARHOL qilinadi — aynan shu paytlarda zombi
+  // ulanish eng ko'p uchraydi. Server o'zi ham 25s'da protokol ping'ini
+  // yuboradi (`index.js`).
+  const PING_INTERVAL_MS = 20000;
+  const PONG_TIMEOUT_MS = 8000;
+  let pongTimer = null;
+  let reconnectTimer = null;
+
+  function checkAlive() {
+    if (!ws || ws.readyState !== 1) return;
+    if (pongTimer) return; // allaqachon javob kutilmoqda
+    // Katta xabar (rasm) yuklanayotgan bo'lsa ping uning ORTIDA navbatda
+    // turadi va pong 8s ichida qaytmaydi — yuklash noto'g'ri uzilardi.
+    // Bu paytda ulanish tirikligini `watchUpload` (bufferedAmount
+    // kamayishi) kuzatadi.
+    if (ws.bufferedAmount > 0) return;
+    send({ type: 'ping' });
+    pongTimer = setTimeout(() => {
+      pongTimer = null;
+      forceReconnect();
+    }, PONG_TIMEOUT_MS);
+  }
+  setInterval(checkAlive, PING_INTERVAL_MS);
+
+  // Eski ulanishni tashlab, DARHOL yangisini ochadi. Eski soketning `close`
+  // hodisasini kutmaymiz: o'lik ulanishda `close()`ning yopilish
+  // handshake'i uzoq osilib qolishi mumkin.
+  function forceReconnect() {
+    clearTimeout(pongTimer);
+    pongTimer = null;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    const old = ws;
+    ws = null;
+    if (old) { try { old.close(); } catch { /* noop */ } }
+    statusDot.className = 'status-dot';
+    connect();
+  }
+
+  function onBackToLife() {
+    if (!ws || ws.readyState === 2 || ws.readyState === 3) {
+      forceReconnect();
+    } else if (ws.readyState === 1) {
+      checkAlive();
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') onBackToLife();
+  });
+  window.addEventListener('online', onBackToLife);
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const sock = new WebSocket(`${proto}://${location.host}/ws`);
+    ws = sock;
 
-    ws.addEventListener('open', () => {
+    sock.addEventListener('open', () => {
+      if (ws !== sock) return;
       reconnectDelay = 1000;
       statusDot.className = 'status-dot connected';
       // ⚠️ Avval YO'Q edi: server HAR BIR yangi ulanishda (shu jumladan
@@ -780,26 +1201,32 @@
       // o'tardi. Endi qayta ulanishda (`activeProjectId` allaqachon
       // ma'lum bo'lsa) darhol o'sha loyihaga qaytib so'raymiz.
       if (activeProjectId) send({ type: 'switch_project', id: activeProjectId });
-      // Ulanish yo'qligi sababli yuborilmay qolgan xabarlar — endi
-      // navbat bilan yuboriladi.
-      if (offlineQueue.length) {
-        const queued = offlineQueue;
-        offlineQueue = [];
-        for (const m of queued) send(m);
-      }
+      // Yuborilmay qolgan xabarlar bu yerda EMAS, `session_state` kelganda
+      // qayta yuboriladi (`replayOutbox`): shunda ular to'g'ri loyihaga va
+      // ekrandagi tarix bilan solishtirilgan holda ketadi.
     });
 
-    ws.addEventListener('close', () => {
+    sock.addEventListener('close', () => {
+      // Eskirgan soket (forceReconnect allaqachon yangisini ochgan) —
+      // ikkinchi qayta ulanishni rejalashtirmaymiz.
+      if (ws !== sock) return;
       statusDot.className = 'status-dot';
-      setTimeout(connect, reconnectDelay);
+      clearTimeout(pongTimer);
+      pongTimer = null;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connect, reconnectDelay);
       reconnectDelay = Math.min(reconnectDelay * 1.6, 15000);
     });
 
-    ws.addEventListener('error', () => ws.close());
+    sock.addEventListener('error', () => { try { sock.close(); } catch { /* noop */ } });
 
-    ws.addEventListener('message', (ev) => {
+    sock.addEventListener('message', (ev) => {
+      if (ws !== sock) return;
+      // Istalgan server xabari — ulanish tirik.
+      if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
+      if (!NON_ACTIVITY_EVENTS.has(msg.type)) lastActivityAt = Date.now();
       handleMessage(msg);
     });
   }
@@ -818,8 +1245,17 @@
         // mavjud bo'lmagan elementlarga ishora qilib qolardi.
         queuedIds.length = 0;
         hideTyping();
-        for (const evt of msg.history || []) handleMessage(evt, true);
+        if (msg.projectId) sessionProjectId = msg.projectId;
+        lastActivityAt = Date.now() - (Number(msg.lastActivityAgoMs) || 0);
+        const historyIds = new Set();
+        for (const evt of msg.history || []) {
+          if (evt.type === 'user_message' && evt.id) historyIds.add(evt.id);
+          handleMessage(evt, true);
+        }
         setBusy(!!msg.busy);
+        // Hali ack olmagan lokal xabarlar: tarixda bo'lmasa qayta chiziladi
+        // va qayta yuboriladi — ekrandan yo'qolmaydi.
+        if (replayOutbox(sessionProjectId, historyIds)) setBusy(true);
         // Tarix qayta chizilgandan keyin har doim pastga tushamiz — bu
         // foydalanuvchining o'z amali (ulanish/loyiha almashish) natijasi.
         scrollToBottom(true);
@@ -830,20 +1266,50 @@
         break;
       }
       case 'user_message': {
+        // Server xabarni qabul qilib yozdi — demak ✓ (ack yo'qolgan bo'lsa
+        // ham). O'zimizning pufakchamiz allaqachon ekranda bo'lsa (`id`
+        // bo'yicha) — ikkinchi marta chizmaymiz.
+        if (msg.id && findLine(msg.id)) {
+          markAcked(msg.id);
+          break;
+        }
+        if (msg.id && outbox.has(msg.id)) markAcked(msg.id);
         const note = msg.imageCount ? ` [+${msg.imageCount} rasm]` : '';
-        addBubble('user', (msg.text || '(ilova)') + note);
+        const status = msg.id ? (msg.delivered ? 'delivered' : 'acked') : null;
+        const content = addBubble('user', (msg.text || '(ilova)') + note, null, { msgId: msg.id, status, raw: msg.text || '' });
+        if (msg.delivered) content.closest('.line').dataset.delivered = '1';
+        if (!isReplay) showTypingAtEnd();
         break;
       }
+      case 'chat_ack':
+        markAcked(msg.id);
+        break;
+      case 'user_delivered': {
+        const line = findLine(msg.id);
+        if (line) {
+          line.dataset.delivered = '1';
+          maybeDelivered(line);
+        }
+        break;
+      }
+      case 'pong':
+        break;
+      case 'rx':
+        onServerReceiving();
+        break;
       case 'assistant':
         hideTyping();
         addBubble('assistant', msg.text);
+        if (!isReplay) showTypingAtEnd();
         break;
       case 'tool_use':
         hideTyping();
         addToolCard(msg.id, msg.name, msg.input);
+        if (!isReplay) showTypingAtEnd();
         break;
       case 'tool_result':
         markToolResult(msg.id, msg.isError, msg.output, msg.truncated, msg.fullLength);
+        if (!isReplay) showTypingAtEnd();
         break;
       case 'permission_request':
         hideTyping();
@@ -893,11 +1359,22 @@
       // xabarlar jimgina yo'qolar, "band" holati esa abadiy qotib qolardi.
       // Ulanishni yopamiz — mavjud avtomatik qayta ulanish (`close` handleri)
       // darhol yangi, to'g'ri holatni olib keladi.
-      case 'session_invalidated':
-        addSystemNote('Suhbat boshqa qurilmada tozalandi — qayta ulanmoqda…');
+      //
+      // `reason`: 'reset' — chat boshqa joyda tozalandi; 'evicted' — sessiya
+      // bo'sh turgani uchun yopildi; 'died' — Claude jarayoni bilan aloqa
+      // uzildi. Hammasida yangi ulanish yangi sessiyaga tushadi va ack
+      // olmagan xabarlar avtomatik qayta yuboriladi.
+      case 'session_invalidated': {
+        const notes = {
+          reset: 'Suhbat boshqa qurilmada tozalandi — qayta ulanmoqda…',
+          evicted: 'Sessiya uzoq ishlatilmagani uchun yopilgan edi — qayta ulanmoqda…',
+          died: "Claude bilan aloqa uzildi — yangi sessiya ochilmoqda…",
+        };
+        addSystemNote(notes[msg.reason] || notes.reset);
         setBusy(false);
-        try { ws.close(); } catch { /* allaqachon yopilgan bo'lishi mumkin */ }
+        forceReconnect();
         break;
+      }
       case 'auth_error':
         window.location.href = '/login.html';
         break;
@@ -924,20 +1401,29 @@
     }
 
     const msgId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const content = addBubble('user', text || '(ilova)', pendingAttachments);
+    const content = addBubble('user', text || '(ilova)', pendingAttachments, { msgId, status: 'sending', raw: outgoingText });
     // Band bo'lsa xabar darhol uzatilmaydi — buni ochiq ko'rsatamiz, aks
     // holda foydalanuvchi "yubordimmi yo'qmi?" deb qoladi.
     if (busy) markQueued(content, msgId);
     scrollToBottom(true); // o'z xabaringizni yuborganda har doim pastga
     const payload = { type: 'chat', id: msgId, text: outgoingText, images: images.map((a) => ({ mediaType: a.mediaType, data: a.data })) };
-    // ⚠️ Avval `send()`ning natijasi tekshirilmasdi: ulanish uzilgan paytda
-    // xabar jimgina yo'qolardi (serverga umuman yetib bormasdi), keyin
-    // qayta ulanganda ekran server tarixi bilan almashtirilib, hatto
-    // ekrandagi pufakcha ham g'oyib bo'lardi. Endi ulanish yo'q bo'lsa
-    // xabar `offlineQueue`da saqlanadi — ulanish ochilishi bilan avtomatik
-    // yuboriladi (`connect()`dagi `ws.addEventListener('open', ...)`).
-    if (!send(payload)) {
-      offlineQueue.push(payload);
+    // Xabar serverdan `chat_ack` olmaguncha outbox'da (va localStorage'da)
+    // turadi: zombi ulanish, qayta ulanish va F5 dan omon qoladi.
+    const entry = {
+      id: msgId,
+      projectId: sessionProjectId,
+      payload,
+      displayText: text || '(ilova)',
+      imageCount: images.length,
+      needsImages: false,
+      status: 'sending',
+      retries: 0,
+      timer: null,
+      ts: Date.now(),
+    };
+    outbox.set(msgId, entry);
+    persistOutbox();
+    if (!sendOutgoing(entry)) {
       addSystemNote("⚠️ Ulanish yo'q — xabar saqlandi, internet tiklangach avtomatik yuboriladi.");
     }
     input.value = '';
@@ -983,6 +1469,7 @@
         line.classList.remove('queued');
         const tag = line.querySelector('.queued-tag');
         if (tag) tag.remove();
+        maybeDelivered(line);
       }
     }
     return queuedIds.length > 0 || !!msgId;

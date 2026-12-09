@@ -1805,3 +1805,59 @@ pre.has-copy .copy-btn {
   font-family: var(--mono);
   word-break: break-all;
 }
+
+/* ============================================================
+   Xabar holati (🕓 → ✓ → ✓✓ / ⚠️), xabar ostidagi nusxa tugmasi,
+   faollik ko'rsatkichi — 2026-12 "xabar yetib bordimi?" tuzatishi
+   ============================================================ */
+.msg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-dim);
+  white-space: normal;
+}
+.line:not(.user) .msg-meta { justify-content: flex-start; }
+.msg-meta .copy-btn { width: 22px; height: 22px; padding: 2px; border-color: transparent; }
+.msg-meta .copy-btn svg { width: 13px; height: 13px; }
+.msg-status { display: inline-flex; align-items: center; gap: 6px; }
+.msg-status.sending { opacity: 0.8; }
+.msg-status.acked { color: var(--text-dim); }
+.msg-status.delivered { color: var(--ok); }
+.msg-status.failed { color: var(--danger); }
+.msg-retry {
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--danger);
+  background: var(--danger-wash);
+  color: var(--danger);
+  cursor: pointer;
+}
+.msg-retry.msg-drop { border-color: var(--border); background: transparent; color: var(--text-dim); padding: 3px 7px; }
+
+/* Mobilda (hover yo'q) nusxa tugmalari doim ko'rinadi, kompyuterda —
+   xabar/kartochka ustiga kelganda. */
+@media (hover: hover) and (pointer: fine) {
+  .msg-meta .copy-btn,
+  .tool-head .copy-btn,
+  .tool-output .copy-btn { opacity: 0; transition: opacity .12s ease; }
+  .line:hover .msg-meta .copy-btn,
+  .tool-card:hover .tool-head .copy-btn,
+  .tool-output:hover .copy-btn,
+  .msg-meta .copy-btn:focus-visible,
+  .tool-head .copy-btn:focus-visible,
+  .tool-output .copy-btn:focus-visible { opacity: 1; }
+}
+
+.typing .activity { margin-left: 6px; font-size: 11px; opacity: 0.85; }
+.typing.stale .activity { color: #e0b341; opacity: 1; }
+
+/* Katta (rasmli) xabar brauzerdan chiqib ketguncha 🕓 yonida. */
+.msg-upload { display: none; font-size: 11px; color: var(--text-dim); }
+.line.uploading .msg-upload { display: inline; animation: pulse 1.4s ease-in-out infinite; }
