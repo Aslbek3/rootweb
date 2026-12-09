@@ -109,7 +109,7 @@ async function main() {
     await page.fill('#password', PASSWORD);
     await page.click('#loginForm button[type=submit]');
     await page.waitForURL(`${SITE}/`, { timeout: 15000 });
-    await page.waitForFunction((d) => document.getElementById('cwdLabel').textContent.trim() === d, TEST_DIR, { timeout: 15000 });
+    await page.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
     check(true, 'test loyihasi ochildi');
 
     await page.setInputFiles('#composerFileInput', { name: 'shovqin.png', mimeType: 'image/png', buffer: png });

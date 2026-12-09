@@ -6,6 +6,7 @@ const { isAutoApprovable } = require('./bashPolicy');
 const { writeJsonAtomic, readJson } = require('./atomicFile');
 const config = require('./config');
 const telegramTool = require('./telegramTool');
+const { buildCommandList } = require('./slashCommands');
 
 // Tool calls that are read-only / low-risk are auto-approved so a phone
 // session isn't interrupted by a permission prompt on every file read.
@@ -143,6 +144,25 @@ function clampOutput(text, max) {
 // the SDK's — it's exactly the same array the live session already builds up
 // in RAM, just also written to disk.
 const sessions = new Map(); // projectId -> session
+// Biror sessiyaning `init` xabarida ko'rilgan skill nomlari (diskda ham —
+// restartdan keyin ham). Yangi ochilgan sessiyada init birinchi xabargacha
+// kelmaydi; shunda ham "/" menyusida skill/buyruq farqi to'g'ri ko'rinsin.
+const KNOWN_SKILLS_FILE = path.join(__dirname, 'data', 'known_skills.json');
+const knownSkills = new Set((() => {
+  const v = readJson(KNOWN_SKILLS_FILE, []);
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+})());
+
+function learnSkills(names) {
+  const list = (Array.isArray(names) ? names : []).map((n) => String(n).replace(/^\/+/, '')).filter(Boolean);
+  const next = new Set(list);
+  if (next.size === knownSkills.size && list.every((n) => knownSkills.has(n))) return;
+  knownSkills.clear();
+  for (const n of next) knownSkills.add(n);
+  try { writeJsonAtomic(KNOWN_SKILLS_FILE, [...knownSkills]); } catch { /* faqat qulaylik keshi */ }
+  // init'i hali kelmagan boshqa sessiyalarning ro'yxati ham yangilansin.
+  for (const s of sessions.values()) if (s.refreshCommands) s.refreshCommands();
+}
 
 // Per-project { sdkSessionId, cwd, permissionMode, history } snapshot,
 // persisted to disk so a restart can both resume Claude's own context
@@ -229,6 +249,11 @@ function createSession(projectId, cwd, description, botName) {
   // Hozir oqimda kelayotgan API xabarining id'si (`message_start`dan) —
   // `assistant_delta` va yakuniy `assistant` voqealarini bog'lash uchun.
   let streamMid = null;
+  // "/" menyusi: init'dagi skills/slash_commands + supportedCommands()
+  // tavsiflari (`slashCommands.js`). Tarixga yozilmaydi.
+  let initCommands = null;
+  let commandInfo = null;
+  let commands = [];
   let cwdResolved = cwd;
   let sdkSessionId = (savedMeta && savedMeta.sdkSessionId) || null;
   // rootweb instansiyasi standart ravishda "avto" (acceptEdits) rejimda
@@ -447,6 +472,22 @@ function createSession(projectId, cwd, description, botName) {
     },
   });
 
+  function rebuildCommands() {
+    commands = buildCommandList(initCommands, commandInfo, knownSkills);
+    // `broadcast` emas — u `lastEventAt`ni yangilaydi, ro'yxat esa
+    // "oxirgi faollik" emas.
+    const json = JSON.stringify({ type: 'commands', commands });
+    for (const ws of clients) {
+      if (ws.readyState === ws.OPEN) ws.send(json);
+    }
+  }
+
+  // Sessiya ochilishi bilan (birinchi xabarni kutmasdan) ro'yxatni olamiz.
+  q.supportedCommands().then((list) => {
+    commandInfo = list;
+    rebuildCommands();
+  }).catch(() => { /* jarayon ishga tushmadi — ro'yxat bo'sh qoladi */ });
+
   function handleSdkMessage(message) {
     // Har qanday xabar — stream hali tirik, hali chindan ishlayapti degani.
     armWatchdog();
@@ -459,6 +500,12 @@ function createSession(projectId, cwd, description, botName) {
           // is captured immediately — if the process dies before the first
           // reply, a resume is still possible on the next boot.
           persistSessionMeta(projectId, { sdkSessionId, cwd: cwdResolved, permissionMode, history });
+          initCommands = { skills: message.skills, slash_commands: message.slash_commands };
+          rebuildCommands();
+          learnSkills(message.skills);
+        } else if (message.subtype === 'commands_changed' && Array.isArray(message.commands)) {
+          commandInfo = message.commands;
+          rebuildCommands();
         }
         break;
       // Streaming: `event` — Anthropic API'ning xom oqim voqeasi
@@ -737,6 +784,10 @@ function createSession(projectId, cwd, description, botName) {
     status() {
       return { busy, pending: pendingPermissions.size + pendingQuestions.size };
     },
+    // Boshqa sessiyaning init'idan yangi skill nomlari bilinganda.
+    refreshCommands() {
+      if (!initCommands && commandInfo) rebuildCommands();
+    },
     snapshot() {
       return {
         cwd: cwdResolved,
@@ -746,6 +797,7 @@ function createSession(projectId, cwd, description, botName) {
         // Mutlaq vaqt emas, "necha ms oldin" — telefon va server soatlari
         // farq qilsa ham ko'rsatkich to'g'ri chiqadi.
         lastActivityAgoMs: Date.now() - lastEventAt,
+        commands,
         // Drop permission/question requests that were already answered so a
         // reconnecting client doesn't see a stale, dead prompt.
         history: history.filter((e) =>

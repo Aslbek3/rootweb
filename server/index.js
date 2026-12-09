@@ -965,6 +965,8 @@ async function handleConnection(ws) {
       permissionMode: snap.permissionMode,
       history: snap.history,
       pm2Name: project.pm2Name || null,
+      // "/" menyusi uchun skill va slash buyruqlar (`slashCommands.js`).
+      commands: snap.commands || [],
     });
   }
 

@@ -1,7 +1,12 @@
 (() => {
   // Ustma-ust oynalar steki va dialoglar `ui-core.js`da (`window.RW`) —
   // "orqaga" tugmasi / Escape boshqaruvi shu yerdan keladi.
-  const { openOverlay, requestCloseOverlay, confirmDialog, promptDialog } = window.RW;
+  const { openOverlay, requestCloseOverlay, hasOverlay, confirmDialog, promptDialog } = window.RW;
+
+  // Keng ekran (≥1200px): drawer doimiy yon panelga aylanadi (style.css'dagi
+  // shu chegara bilan bir xil). Telefonda drawer avvalgidek ochilib-yopiladi.
+  const wideMq = window.matchMedia('(min-width: 1200px)');
+  const isWide = () => wideMq.matches;
 
   const messagesEl = document.getElementById('messages');
   const jumpBottomBtn = document.getElementById('jumpBottomBtn');
@@ -476,7 +481,7 @@
   const TOOL_TAGS = {
     Read: 'READ', Write: 'WRITE', Edit: 'EDIT', Bash: 'BASH', PowerShell: 'PS', Grep: 'GREP',
     Glob: 'GLOB', WebFetch: 'WEB', WebSearch: 'SEARCH', Task: 'TASK', TodoWrite: 'TODO',
-    mcp__telegram__send_to_telegram: 'TELEGRAM',
+    mcp__telegram__send_to_telegram: 'TELEGRAM', Skill: 'SKILL',
   };
 
   // Tool kartochkasining sarlavhasi.
@@ -508,6 +513,11 @@
     if (name === 'Glob') return input.pattern || '';
     if (name === 'WebFetch' || name === 'WebSearch') return input.url || input.query || '';
     if (name === 'mcp__telegram__send_to_telegram') return input.filePath || (input.text || '').slice(0, 80);
+    // Skill tooli: `{skill, args?}` (eski CLI'larda `command`).
+    if (name === 'Skill') {
+      const skillName = String(input.skill || input.command || input.name || '').replace(/^\/+/, '');
+      return `Skill: ${skillName}${input.args ? ` ${String(input.args).slice(0, 80)}` : ''}`;
+    }
     try { return JSON.stringify(input).slice(0, 200); } catch { return ''; }
   }
 
@@ -847,7 +857,7 @@
   // signal — foydalanuvchi endi ko'r-ko'rona kutmaydi.
   const ACTIVITY_STALE_SEC = 60;
   // Bular Claude'ning ishi haqida hech narsa demaydi — hisobga olinmaydi.
-  const NON_ACTIVITY_EVENTS = new Set(['pong', 'chat_ack', 'rate_limit_data', 'rx']);
+  const NON_ACTIVITY_EVENTS = new Set(['pong', 'chat_ack', 'rate_limit_data', 'rx', 'commands']);
   let lastActivityAt = Date.now();
 
   function formatAgo(sec) {
@@ -997,6 +1007,18 @@
     input.placeholder = v ? "Qo'shimcha ko'rsatma yozing (navbatga tushadi)..." : 'Xabar yozing...';
     statusDot.className = 'status-dot ' + (v ? 'working' : (ws && ws.readyState === 1 ? 'connected' : ''));
     if (v) showTyping(); else hideTyping();
+    reflectActiveBusy(v);
+  }
+
+  // Faol loyihaning "band" belgisi (yon panel / drawer) darhol o'zgarsin —
+  // server ro'yxati (`/api/projects`) keyingi yangilanishda tasdiqlaydi.
+  function reflectActiveBusy(v) {
+    const p = projectsList.find((x) => x.id === activeProjectId);
+    if (!p || !!p.busy === !!v) return;
+    p.busy = !!v;
+    // Keyingi server javobi (farq qilsa ham, qilmasa ham) qayta chizilsin.
+    lastProjectsSignature = '';
+    renderProjectList();
   }
 
   // `true`/`false` qaytaradi — chaqiruvchi ulanish yo'qligini bilib,
@@ -1346,6 +1368,7 @@
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (!NON_ACTIVITY_EVENTS.has(msg.type)) lastActivityAt = Date.now();
       handleMessage(msg);
+      if (PROJECT_STATE_EVENTS.has(msg.type)) scheduleProjectsRefresh();
     });
   }
 
@@ -1414,8 +1437,9 @@
   function handleMessage(msg, isReplay) {
     switch (msg.type) {
       case 'session_state': {
-        cwdLabel.textContent = msg.cwd || '';
         lastCwd = msg.cwd || '';
+        renderCwdLabel(lastCwd);
+        setSlashCommands(msg.commands);
         syncActiveProjectFromCwd(msg.cwd);
         setActiveMode(msg.permissionMode || 'default');
         activeProjectPm2Name = msg.pm2Name || null;
@@ -1530,6 +1554,10 @@
         break;
       case 'busy':
         if (!isReplay) setBusy(!!msg.value);
+        break;
+      // "/" menyusi ro'yxati yangilandi (sessiya ochilgach yoki init kelgach).
+      case 'commands':
+        setSlashCommands(msg.commands);
         break;
       case 'result': {
         if (isReplay) {
@@ -2007,6 +2035,8 @@
   // ---------------- drawer: loyihalar & fayllar ----------------
 
   function openDrawer() {
+    // Keng ekranda drawer doim ko'rinib turadi (yon panel) — ochish shart emas.
+    if (isWide()) return;
     if (drawer.classList.contains('open')) return;
     drawer.classList.add('open');
     drawerOverlay.classList.remove('hidden');
@@ -2030,8 +2060,11 @@
     drawer.classList.remove('open');
     drawerOverlay.classList.remove('show');
     setTimeout(() => drawerOverlay.classList.add('hidden'), 180);
-    stopBotPolling();
-    stopStatusPolling();
+    // Keng ekranda panel ko'rinishda qoladi — uning tablari yangilanib tursin.
+    if (!isWide()) {
+      stopBotPolling();
+      stopStatusPolling();
+    }
   }
 
   function closeDrawer() {
@@ -2059,7 +2092,12 @@
       else openSettings();
     } else if (e.key === '.') {
       e.preventDefault();
-      if (drawer.classList.contains('open')) closeDrawer();
+      if (isWide()) {
+        // Yon panelda: loyihalar <-> fayllar tabini almashtiradi.
+        const cur = drawer.querySelector('.drawer-tab.active');
+        const next = drawer.querySelector(`.drawer-tab[data-tab="${cur && cur.dataset.tab === 'files' ? 'projects' : 'files'}"]`);
+        if (next) next.click();
+      } else if (drawer.classList.contains('open')) closeDrawer();
       else { openDrawer(); fetchProjects(); }
     }
   });
@@ -2232,6 +2270,8 @@
         renderProjectList();
       }
       updateStatusBadges();
+      // Loyiha nomi ro'yxat kelgach aniqlanadi (session_state undan oldin kelishi mumkin).
+      renderCwdLabel(lastCwd);
     } catch { /* offline - leave list as-is */ }
   }
 
@@ -2311,6 +2351,26 @@
     }
     renderProjectList();
     closeDrawer();
+  }
+
+  // Topbar'da yo'l emas, loyiha NOMI (telefonda joy kam). To'liq yo'l —
+  // `title` va `data-cwd`da (sinovlar ham shundan o'qiydi).
+  function renderCwdLabel(cwd) {
+    const match = cwd ? projectsList.find((p) => p.path === cwd) : null;
+    const base = cwd ? (cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cwd) : '—';
+    const name = (match && match.label) || base;
+    if (cwdLabel.textContent !== name) cwdLabel.textContent = name;
+    cwdLabel.dataset.cwd = cwd || '';
+    cwdLabel.title = cwd ? `${cwd} — loyihani almashtirish` : 'Loyihani almashtirish';
+  }
+
+  // Joriy loyihaning "band"/"ruxsat!" holati o'zgarganda yon paneldagi
+  // belgilar 10s poll'ni kutmasin.
+  const PROJECT_STATE_EVENTS = new Set(['user_message', 'busy', 'permission_request', 'question_request', 'tool_result', 'result']);
+  let projectsRefreshTimer = null;
+  function scheduleProjectsRefresh() {
+    if (projectsRefreshTimer) return;
+    projectsRefreshTimer = setTimeout(() => { projectsRefreshTimer = null; fetchProjects(); }, 400);
   }
 
   function syncActiveProjectFromCwd(cwd) {
@@ -3399,6 +3459,7 @@
   let touchTracking = false;
 
   document.addEventListener('touchstart', (e) => {
+    if (isWide()) { touchTracking = false; return; }
     if (e.touches.length !== 1) return;
     const t = e.touches[0];
     touchStartX = t.clientX;
@@ -3423,6 +3484,239 @@
       closeDrawer();
     }
   }, { passive: true });
+
+  // ================= keng ekran: yon panel =================
+  // Drawer komponentining O'ZI (nusxa emas) ≥1200px da CSS orqali doimiy yon
+  // panelga aylanadi. Bu yerda faqat ekran o'lchami o'zgarganda holatni
+  // to'g'rilaymiz: telefonda ochiq qolgan drawer tarixdagi yozuvini yopamiz,
+  // panelda ko'rinib turgan "botlar"/"holat" tabining yangilanishini davom
+  // ettiramiz (yopiq drawer'da esa to'xtatamiz).
+  wideMq.addEventListener('change', () => {
+    const active = drawer.querySelector('.drawer-tab.active');
+    const tab = active ? active.dataset.tab : '';
+    if (isWide()) {
+      if (hasOverlay('drawer')) requestCloseOverlay('drawer');
+      if (tab === 'bots') { loadBotList(); startBotPolling(); }
+      if (tab === 'status') { loadStatus(); startStatusPolling(); }
+    } else if (!drawer.classList.contains('open')) {
+      stopBotPolling();
+      stopStatusPolling();
+    }
+  });
+
+  // ================= topbar ⋯ menyusi =================
+  // Telefonda topbar'da faqat holat nuqtasi, loyiha nomi, fayllar va ⋯.
+  // Menyu elementlari eski id'larni saqlaydi (searchBtn, settingsBtn,
+  // clearChatBtn) — ularning ishlovchilari yuqorida, o'zgarmagan.
+  // Menyu overlay stekiga (history) qo'shilmaydi: element bosilganda darhol
+  // boshqa oyna (qidiruv, sozlamalar, dialog) ochiladi va ikki `history.back`
+  // bir-biriga to'qnashardi.
+  const menuBtn = document.getElementById('menuBtn');
+  const topMenu = document.getElementById('topMenu');
+  const menuItems = () => Array.from(topMenu.querySelectorAll('.top-menu-item'));
+
+  function openTopMenu() {
+    topMenu.classList.remove('hidden');
+    menuBtn.setAttribute('aria-expanded', 'true');
+    // Klaviatura bilan ochilganda fokus birinchi elementga.
+    if (!window.matchMedia('(pointer: coarse)').matches) {
+      const first = menuItems()[0];
+      if (first) first.focus();
+    }
+  }
+
+  function closeTopMenu(returnFocus) {
+    if (topMenu.classList.contains('hidden')) return;
+    topMenu.classList.add('hidden');
+    menuBtn.setAttribute('aria-expanded', 'false');
+    if (returnFocus) menuBtn.focus();
+  }
+
+  menuBtn.addEventListener('click', () => {
+    if (topMenu.classList.contains('hidden')) openTopMenu();
+    else closeTopMenu();
+  });
+  // Elementning o'z ishlovchisi (target) birinchi ishlaydi, keyin menyu yopiladi.
+  topMenu.addEventListener('click', (e) => {
+    if (e.target.closest('.top-menu-item')) closeTopMenu();
+  });
+  document.addEventListener('click', (e) => {
+    if (!topMenu.contains(e.target) && !menuBtn.contains(e.target)) closeTopMenu();
+  });
+  topMenu.addEventListener('keydown', (e) => {
+    const items = menuItems();
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      items[(i + d + items.length) % items.length].focus();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      items[e.key === 'Home' ? 0 : items.length - 1].focus();
+    } else if (e.key === 'Tab') {
+      closeTopMenu();
+    }
+  });
+  // Escape: ochiq menyuni yopadi va `ui-core`ning umumiy Escape'iga
+  // (history.back) yetib bormaydi — aks holda orqadagi oyna ham yopilardi.
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !topMenu.classList.contains('hidden')) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTopMenu(true);
+    }
+  }, true);
+
+  // ================= "/" menyusi: skill va slash buyruqlar =================
+  // Ro'yxat serverdan: `session_state.commands` va `commands` voqeasi
+  // (server/slashCommands.js — SDK init'dagi skills/slash_commands +
+  // supportedCommands() tavsiflari). Faqat matn "/" bilan boshlanib, hali
+  // bo'sh joy bo'lmaganda ochiladi; tanlangach "/nom " qo'yiladi.
+  const slashMenu = document.getElementById('slashMenu');
+  const SLASH_MAX = 60;
+  let slashCommands = [];
+  let slashMatches = [];
+  let slashIndex = 0;
+
+  input.setAttribute('aria-controls', 'slashMenu');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+
+  function setSlashCommands(list) {
+    slashCommands = Array.isArray(list) ? list.filter((c) => c && typeof c.name === 'string' && c.name) : [];
+    if (!slashMenu.classList.contains('hidden')) updateSlashMenu();
+  }
+
+  function slashQuery() {
+    const m = /^\/(\S*)$/.exec(input.value);
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  function hideSlashMenu() {
+    if (slashMenu.classList.contains('hidden')) return;
+    slashMenu.classList.add('hidden');
+    slashMenu.innerHTML = '';
+    slashMatches = [];
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+
+  function updateSlashMenu() {
+    const q = slashQuery();
+    if (q === null || document.activeElement !== input) { hideSlashMenu(); return; }
+    const starts = [];
+    const contains = [];
+    for (const c of slashCommands) {
+      const n = c.name.toLowerCase();
+      if (n.startsWith(q)) starts.push(c);
+      else if (q && n.includes(q)) contains.push(c);
+    }
+    slashMatches = starts.concat(contains).slice(0, SLASH_MAX);
+    slashIndex = 0;
+    renderSlashMenu();
+  }
+
+  function renderSlashMenu() {
+    slashMenu.innerHTML = '';
+    if (!slashMatches.length) {
+      const hint = document.createElement('div');
+      hint.className = 'slash-empty';
+      hint.textContent = slashCommands.length
+        ? 'Mos skill yoki buyruq topilmadi'
+        : "Ro'yxat hali kelmadi — sessiya ochilmoqda";
+      slashMenu.appendChild(hint);
+    }
+    slashMatches.forEach((c, i) => {
+      const row = document.createElement('div');
+      row.className = 'slash-item';
+      row.id = `slashOpt${i}`;
+      row.setAttribute('role', 'option');
+      const top = document.createElement('div');
+      top.className = 'slash-top';
+      const name = document.createElement('span');
+      name.className = 'slash-name';
+      name.textContent = `/${c.name}`;
+      top.appendChild(name);
+      if (c.argumentHint) {
+        const hint = document.createElement('span');
+        hint.className = 'slash-hint';
+        hint.textContent = c.argumentHint;
+        top.appendChild(hint);
+      }
+      const kind = document.createElement('span');
+      kind.className = `slash-kind ${c.kind === 'skill' ? 'skill' : 'command'}`;
+      kind.textContent = c.kind === 'skill' ? 'skill' : 'buyruq';
+      top.appendChild(kind);
+      row.appendChild(top);
+      if (c.description) {
+        const desc = document.createElement('div');
+        desc.className = 'slash-desc';
+        desc.textContent = c.description;
+        row.appendChild(desc);
+      }
+      // Fokus matn maydonida qolsin (telefonda klaviatura yopilmasin).
+      row.addEventListener('mousedown', (e) => e.preventDefault());
+      row.addEventListener('click', () => chooseSlash(i));
+      slashMenu.appendChild(row);
+    });
+    slashMenu.classList.remove('hidden');
+    input.setAttribute('aria-expanded', 'true');
+    highlightSlash();
+  }
+
+  function highlightSlash() {
+    const rows = slashMenu.querySelectorAll('.slash-item');
+    rows.forEach((r, i) => {
+      r.classList.toggle('active', i === slashIndex);
+      r.setAttribute('aria-selected', String(i === slashIndex));
+    });
+    const cur = rows[slashIndex];
+    if (cur) {
+      input.setAttribute('aria-activedescendant', cur.id);
+      cur.scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function chooseSlash(i) {
+    const c = slashMatches[i];
+    if (!c) return;
+    input.value = `/${c.name} `;
+    hideSlashMenu();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    autoGrowInput();
+  }
+
+  input.addEventListener('input', updateSlashMenu);
+  input.addEventListener('focus', updateSlashMenu);
+  input.addEventListener('blur', () => {
+    setTimeout(() => { if (document.activeElement !== input) hideSlashMenu(); }, 150);
+  });
+  form.addEventListener('submit', hideSlashMenu);
+  // Capture bosqichida — matn maydonining o'z Enter (yuborish) ishlovchisidan
+  // OLDIN: menyu ochiq bo'lsa Enter/Tab tanlaydi, strelkalar yuradi.
+  form.addEventListener('keydown', (e) => {
+    if (e.target !== input || slashMenu.classList.contains('hidden')) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!slashMatches.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      slashIndex = (slashIndex + d + slashMatches.length) % slashMatches.length;
+      highlightSlash();
+    } else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!slashMatches.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      chooseSlash(slashIndex);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      hideSlashMenu();
+    }
+  }, true);
 
   // ================= K: service worker (PWA) =================
   // Ilova qobigi keshlanadi — internetsiz ham ochiladi va qayta yuklash

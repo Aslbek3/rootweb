@@ -17,8 +17,7 @@
 //   SHOTS_DIR       — screenshotlar (standart /tmp/rootweb-tezlik-shots).
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { startTempServer } = require('./tempServer');
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -63,7 +62,7 @@ async function streamingTests(browser) {
       });
     });
     await login(page, SITE);
-    await page.waitForFunction((d) => document.getElementById('cwdLabel').textContent.trim() === d, TEST_DIR, { timeout: 15000 });
+    await page.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
 
     await page.fill('#input', "Streaming sinovi. Hech qanday tool ishlatma. 1 dan 40 gacha sonlarni har birini alohida qatorda so'z bilan yoz, masalan: 1 — bir. Boshqa hech narsa yozma.");
     await page.click('#sendBtn');
@@ -99,14 +98,14 @@ async function streamingTests(browser) {
     await page.screenshot({ path: `${SHOTS}/2-telefon-yakun.png` });
 
     await page.reload();
-    await page.waitForFunction((d) => document.getElementById('cwdLabel').textContent.trim() === d, TEST_DIR, { timeout: 15000 });
+    await page.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
     await sleep(500);
     check(await countAssistant() === finals.length, '(b) F5 dan keyin ham dublikat yo\'q', `${await countAssistant()}`);
 
     const dctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, storageState: await ctx.storageState() });
     const dp = await dctx.newPage();
     await dp.goto(`${SITE}/`);
-    await dp.waitForFunction((d) => document.getElementById('cwdLabel').textContent.trim() === d, TEST_DIR, { timeout: 15000 });
+    await dp.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
     await sleep(500);
     await dp.screenshot({ path: `${SHOTS}/3-kompyuter-1440.png` });
     await dctx.close();
@@ -133,43 +132,12 @@ function fakeHistory(n) {
   return h.slice(0, n);
 }
 
-async function startTempServer() {
-  const dir = '/tmp/rootweb-e2e-instance';
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(path.join(dir, 'server', 'data'), { recursive: true });
-  // Kod nusxasi — production `server/data` (hisoblar, token, tarix) KO'CHIRILMAYDI.
-  for (const f of fs.readdirSync(path.join(ROOT, 'server'))) {
-    if (f.endsWith('.js')) fs.copyFileSync(path.join(ROOT, 'server', f), path.join(dir, 'server', f));
-  }
-  fs.cpSync(path.join(ROOT, 'public'), path.join(dir, 'public'), { recursive: true });
-  fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'));
-  const wsA = path.join(dir, 'ws-kichik'); const wsB = path.join(dir, 'ws-katta');
-  fs.mkdirSync(wsA); fs.mkdirSync(wsB);
-  const now = Date.now();
-  const projects = [
-    { id: 'p-kichik', path: wsA, label: 'kichik', description: '', pm2Name: '', lastUsed: now },
-    { id: 'p-katta', path: wsB, label: 'katta', description: '', pm2Name: '', lastUsed: now - 1000 },
-  ];
-  fs.writeFileSync(path.join(dir, 'server', 'data', 'projects.json'), JSON.stringify(projects));
-  fs.writeFileSync(path.join(dir, 'server', 'data', 'sessions_meta.json'), JSON.stringify({
-    'p-katta': { sdkSessionId: null, cwd: wsB, permissionMode: 'default', history: fakeHistory(500) },
-  }));
-  const pw = crypto.randomBytes(9).toString('hex');
-  const child = spawn(process.execPath, ['server/index.js'], {
-    cwd: dir,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, PORT: '3299', HOST: '127.0.0.1', APP_PASSWORD: pw, SESSION_SECRET: crypto.randomBytes(16).toString('hex'), PROJECT_DIR: wsA },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let out = '';
-  child.stdout.on('data', (d) => { out += d; });
-  child.stderr.on('data', (d) => { out += d; });
-  for (let i = 0; i < 50 && !out.includes('ishga tushdi'); i += 1) await sleep(200);
-  if (!out.includes('ishga tushdi')) { child.kill(); throw new Error('vaqtinchalik server ishga tushmadi:\n' + out); }
-  return { child, dir, pw, base: 'http://127.0.0.1:3299' };
-}
-
 async function historyRenderTest(browser) {
-  const srv = await startTempServer();
+  const srv = await startTempServer({
+    port: 3299,
+    name: 'tarix',
+    projects: [{ id: 'p-kichik', label: 'kichik' }, { id: 'p-katta', label: 'katta', history: fakeHistory(500) }],
+  });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     // `session_state` kelgan zahoti (ilovaning o'z handleridan OLDIN) vaqtni
@@ -226,9 +194,7 @@ async function historyRenderTest(browser) {
     check(errors.length === 0, '(c) JS xatolari yo\'q', errors.join('; '));
   } finally {
     await ctx.close();
-    srv.child.kill('SIGTERM');
-    await sleep(500);
-    fs.rmSync(srv.dir, { recursive: true, force: true });
+    await srv.stop();
     console.log("  cleanup: vaqtinchalik server to'xtatildi va o'chirildi");
   }
 }

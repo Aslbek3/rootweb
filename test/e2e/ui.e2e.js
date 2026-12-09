@@ -45,7 +45,7 @@ async function main() {
     await page.click('#loginForm button[type=submit]');
     await page.waitForURL(`${SITE}/`, { timeout: 15000 });
     // XAVFSIZLIK: test xabarlari faqat test loyihasiga ketsin.
-    await page.waitForFunction((d) => document.getElementById('cwdLabel').textContent.trim() === d, TEST_DIR, { timeout: 15000 });
+    await page.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
     check(true, 'login + test loyihasi ochildi');
 
     const lineByText = (t) => page.locator('.line.user', { hasText: t });
@@ -112,7 +112,7 @@ async function main() {
     page = await ctx.newPage();
     watch(page);
     await page.goto(`${SITE}/`);
-    await page.waitForFunction((d) => document.getElementById('cwdLabel').textContent.trim() === d, TEST_DIR, { timeout: 15000 });
+    await page.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
     await page.waitForFunction((t) => [...document.querySelectorAll('.line.user')].some((l) => l.textContent.includes(t) && ['acked', 'delivered'].includes(l.dataset.status)), T3, { timeout: 20000 })
       .then(() => check(true, '3) qayta ochilgach avtomatik yuborildi (✓)'), () => check(false, '3) qayta ochilgach avtomatik yuborildi'));
     await sleep(1500);
