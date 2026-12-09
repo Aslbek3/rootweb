@@ -123,6 +123,16 @@
   const STICK_THRESHOLD_PX = 80;
   let stickToBottom = true;
 
+  // ---------------- chizish maqsadi (tarix uchun DocumentFragment) ----------------
+  // Tarix qayta chizilayotganda (`session_state`, "oldingi xabarlar") barcha
+  // `add*` funksiyalari ekranga emas, DocumentFragment'ga yozadi — DOM bir
+  // marta yangilanadi. Avval 500 tagacha voqea birma-bir qo'shilib, har
+  // birida `scrollToBottom()` `scrollHeight`ni o'qirdi (majburiy layout) —
+  // telefonda sahifa bir necha soniya qotardi.
+  let fragmentTarget = null;
+  let replaying = false;
+  function renderTarget() { return fragmentTarget || messagesEl; }
+
   function distanceFromBottom() {
     return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
   }
@@ -141,6 +151,8 @@
   // `force` — foydalanuvchining o'z amali (xabar yuborish, loyiha almashish,
   // tarixni qayta chizish) uchun: bunda skroll har doim pastga tushadi.
   function scrollToBottom(force) {
+    // Tarix chizilayotganda chaqirilmaydi — oxirida bir marta.
+    if (replaying) return;
     if (force) {
       stickToBottom = true;
       jumpBottomBtn.classList.remove('unread');
@@ -344,15 +356,34 @@
       content.appendChild(row);
     }
     const textEl = document.createElement('div');
-    textEl.innerHTML = renderMarkdown(text);
-    attachCodeCopyButtons(textEl);
+    textEl.className = 'line-text';
+    if (opts.streaming) {
+      // Oqim paytida — oddiy matn (markdown yakuniy xabarda chiziladi).
+      textEl.textContent = text;
+    } else {
+      textEl.innerHTML = renderMarkdown(text);
+      attachCodeCopyButtons(textEl);
+    }
     content.appendChild(textEl);
 
-    // Pastki qator: nusxa tugmasi (+ foydalanuvchi xabarida holat belgisi).
+    // Oqimdagi javobda nusxa tugmasi yo'q — u yakuniy matn kelganda
+    // (`finalizeStream`) qo'shiladi.
+    if (!opts.streaming) appendMeta(wrap, content, role, opts);
+
+    wrap.appendChild(marker);
+    wrap.appendChild(content);
+    renderTarget().appendChild(wrap);
+    if (opts.status) setLineStatus(wrap, opts.status);
+    scrollToBottom();
+    return content;
+  }
+
+  // Pastki qator: nusxa tugmasi (+ foydalanuvchi xabarida holat belgisi).
+  function appendMeta(wrap, content, role, opts) {
     const meta = document.createElement('div');
     meta.className = 'msg-meta';
     meta.appendChild(makeCopyBtn(() => rawTextOf.get(wrap) || ''));
-    if (role === 'user' && opts.msgId) {
+    if (role === 'user' && opts && opts.msgId) {
       // Katta (rasmli) xabar brauzerdan chiqib ketguncha ko'rinadi.
       const up = document.createElement('span');
       up.className = 'msg-upload';
@@ -363,13 +394,6 @@
       meta.appendChild(st);
     }
     content.appendChild(meta);
-
-    wrap.appendChild(marker);
-    wrap.appendChild(content);
-    messagesEl.appendChild(wrap);
-    if (opts.status) setLineStatus(wrap, opts.status);
-    scrollToBottom();
-    return content;
   }
 
   // ---------------- xabar holati: 🕓 → ✓ → ✓✓ / ⚠️ ----------------
@@ -383,7 +407,7 @@
 
   function findLine(msgId) {
     if (!msgId) return null;
-    return messagesEl.querySelector(`.line[data-msg-id="${CSS.escape(msgId)}"]`);
+    return renderTarget().querySelector(`.line[data-msg-id="${CSS.escape(msgId)}"]`);
   }
 
   function setLineStatus(line, status, force) {
@@ -439,7 +463,7 @@
     const el = document.createElement('div');
     el.className = 'system-note';
     el.textContent = text;
-    messagesEl.appendChild(el);
+    renderTarget().appendChild(el);
     scrollToBottom();
   }
 
@@ -527,7 +551,7 @@
 
     // Nusxa olish — xom buyruq bo'lsa o'sha, aks holda sarlavha.
     if (rawCmd || summary) head.appendChild(makeCopyBtn(() => rawCmd || summary));
-    messagesEl.appendChild(card);
+    renderTarget().appendChild(card);
     scrollToBottom();
     return card;
   }
@@ -536,7 +560,7 @@
   // ochib-yopiladigan blok sifatida qo'shadi. Avval bu yerda faqat ✓/✗
   // qo'yilardi — xom chiqish klientga umuman kelmasdi.
   function markToolResult(id, isError, output, truncated, fullLength) {
-    const card = messagesEl.querySelector(`.tool-card[data-tool-id="${CSS.escape(id)}"]`);
+    const card = renderTarget().querySelector(`.tool-card[data-tool-id="${CSS.escape(id)}"]`);
     if (!card) return;
     card.classList.add(isError ? 'error' : 'ok');
     const statusEl = card.querySelector('.tool-status');
@@ -728,7 +752,7 @@
     };
     card.querySelector('.allow').addEventListener('click', () => respond(true));
     card.querySelector('.deny').addEventListener('click', () => respond(false));
-    messagesEl.appendChild(card);
+    renderTarget().appendChild(card);
     scrollToBottom();
   }
 
@@ -812,7 +836,7 @@
       card.appendChild(block);
     }
 
-    messagesEl.appendChild(card);
+    renderTarget().appendChild(card);
     scrollToBottom();
   }
 
@@ -843,6 +867,9 @@
   setInterval(updateActivityLabel, 1000);
 
   function showTyping() {
+    // Tarix chizilayotganda indikator fragment'dan OLDIN ekranga tushib,
+    // tepada qolib ketardi — `session_state` oxirida `setBusy` o'zi ko'rsatadi.
+    if (replaying) return;
     if (typingEl) return;
     typingEl = document.createElement('div');
     typingEl.className = 'typing';
@@ -854,6 +881,97 @@
 
   function hideTyping() {
     if (typingEl) { typingEl.remove(); typingEl = null; }
+  }
+
+  // ---------------- streaming (javob bo'laklab chiqadi) ----------------
+  //
+  // Server `assistant_delta {mid, idx, text}` bo'laklarini yuboradi (tarixga
+  // yozilmaydi), oxirida yakuniy `assistant {mid, text}` keladi (tarixga
+  // yoziladi). Bo'laklar `mid`+`idx` bo'yicha bitta pufakchaga yig'iladi;
+  // yakuniy xabar shu pufakchani markdown bilan QAYTA chizadi — yangi
+  // pufakcha ochilmaydi, dublikat bo'lmaydi.
+  //
+  // Ekran har bo'lakda emas, `requestAnimationFrame` bilan ko'pi bilan
+  // ~60ms'da bir yangilanadi — Claude sekundiga o'nlab bo'lak yuboradi va
+  // har birida layout qilish telefonni qotirardi.
+  const STREAM_FLUSH_MS = 60;
+  const streamBubbles = []; // { key, mid, line, textEl, text, dirty }
+  // Yakunlangan oqimlar — kech kelgan bo'lak yangi pufakcha ochmasin.
+  const finishedStreams = new Set();
+  let streamFlushScheduled = false;
+  let lastStreamFlushAt = 0;
+
+  function streamKey(mid, idx) { return `${mid || ''}:${idx == null ? '' : idx}`; }
+
+  function onAssistantDelta(msg) {
+    const key = streamKey(msg.mid, msg.idx);
+    if (finishedStreams.has(key)) return;
+    let sb = streamBubbles.find((b) => b.key === key);
+    if (!sb) {
+      hideTyping();
+      const content = addBubble('assistant', '', null, { streaming: true });
+      const line = content.closest('.line');
+      line.classList.add('streaming');
+      sb = { key, mid: msg.mid || null, line, textEl: content.querySelector('.line-text'), text: '', dirty: false };
+      streamBubbles.push(sb);
+      showTypingAtEnd();
+    }
+    sb.text += msg.text || '';
+    sb.dirty = true;
+    scheduleStreamFlush();
+  }
+
+  function scheduleStreamFlush() {
+    if (streamFlushScheduled) return;
+    streamFlushScheduled = true;
+    const wait = Math.max(0, STREAM_FLUSH_MS - (performance.now() - lastStreamFlushAt));
+    setTimeout(() => requestAnimationFrame(flushStream), wait);
+  }
+
+  function flushStream() {
+    streamFlushScheduled = false;
+    lastStreamFlushAt = performance.now();
+    let changed = false;
+    for (const sb of streamBubbles) {
+      if (!sb.dirty) continue;
+      sb.textEl.textContent = sb.text;
+      rawTextOf.set(sb.line, sb.text);
+      sb.dirty = false;
+      changed = true;
+    }
+    if (changed) scrollToBottom();
+  }
+
+  // Oqimdagi pufakchani yakuniy matn bilan markdown qilib qayta chizadi va
+  // nusxa tugmasini qo'shadi.
+  function finalizeStream(sb, finalText) {
+    const text = finalText != null ? finalText : sb.text;
+    sb.textEl.innerHTML = renderMarkdown(text);
+    attachCodeCopyButtons(sb.textEl);
+    rawTextOf.set(sb.line, text);
+    sb.line.classList.remove('streaming');
+    appendMeta(sb.line, sb.line.querySelector('.line-content'), 'assistant');
+    const i = streamBubbles.indexOf(sb);
+    if (i >= 0) streamBubbles.splice(i, 1);
+    finishedStreams.add(sb.key);
+    if (finishedStreams.size > 200) finishedStreams.delete(finishedStreams.values().next().value);
+  }
+
+  // Yakuniy `assistant` xabari: shu `mid`ning eng eski ochiq pufakchasini
+  // yakunlaydi. Mos pufakcha bo'lmasa (eski server, tarix, oqim boshi
+  // o'tkazib yuborilgan) — `false`, chaqiruvchi oddiy pufakcha ochadi.
+  function finalizeStreamFor(msg) {
+    if (!msg.mid) return false;
+    const sb = streamBubbles.find((b) => b.mid === msg.mid);
+    if (!sb) return false;
+    finalizeStream(sb, msg.text);
+    return true;
+  }
+
+  // Navbat tugadi/xato/uzilish — yakuniy xabari kelmagan pufakchalar
+  // to'plangan matn bilan yopiladi (ekranda yarim holatda qotib qolmasin).
+  function finalizeAllStreams() {
+    for (const sb of [...streamBubbles]) finalizeStream(sb, null);
   }
 
   // Avval assistant/tool voqeasida indikator butunlay olib tashlanardi va
@@ -1231,6 +1349,68 @@
     });
   }
 
+  // ---------------- tarixni chizish ----------------
+  // Faqat oxirgi `HISTORY_PAGE` ta voqea chiziladi, tepada "Oldingi
+  // xabarlarni ko'rsatish" tugmasi qolganini bo'lak-bo'lak ochadi.
+  const HISTORY_PAGE = 100;
+  let historyEvents = [];
+  let historyRenderedFrom = 0;
+  let olderBtn = null;
+
+  // Voqealarni DocumentFragment'ga chizadi (ekranga emas). `replaying`
+  // paytida skroll, typing indikatori va jonli holat o'zgarishlari o'chiq.
+  function renderEventsToFragment(events) {
+    const frag = document.createDocumentFragment();
+    const prevTarget = fragmentTarget;
+    const prevReplaying = replaying;
+    fragmentTarget = frag;
+    replaying = true;
+    try {
+      for (const evt of events) handleMessage(evt, true);
+    } finally {
+      fragmentTarget = prevTarget;
+      replaying = prevReplaying;
+    }
+    return frag;
+  }
+
+  function updateOlderButton() {
+    if (historyRenderedFrom <= 0) {
+      if (olderBtn) { olderBtn.remove(); olderBtn = null; }
+      return;
+    }
+    if (!olderBtn) {
+      olderBtn = document.createElement('button');
+      olderBtn.type = 'button';
+      olderBtn.className = 'history-more';
+      olderBtn.addEventListener('click', showOlderHistory);
+    }
+    olderBtn.textContent = `Oldingi xabarlarni ko'rsatish (${historyRenderedFrom} ta voqea)`;
+    if (messagesEl.firstChild !== olderBtn) messagesEl.insertBefore(olderBtn, messagesEl.firstChild);
+  }
+
+  function renderHistory(events) {
+    historyEvents = events;
+    historyRenderedFrom = Math.max(0, events.length - HISTORY_PAGE);
+    const frag = renderEventsToFragment(events.slice(historyRenderedFrom));
+    messagesEl.appendChild(frag); // DOM'ga BIR marta
+    olderBtn = null; // `innerHTML = ''` eskisini allaqachon o'chirgan
+    updateOlderButton();
+  }
+
+  function showOlderHistory() {
+    const from = Math.max(0, historyRenderedFrom - HISTORY_PAGE);
+    const frag = renderEventsToFragment(historyEvents.slice(from, historyRenderedFrom));
+    // Foydalanuvchi o'qiyotgan joy siljimasin: tepaga qo'shilgan balandlik
+    // qadar skrollni pastga suramiz.
+    const prevHeight = messagesEl.scrollHeight;
+    const prevTop = messagesEl.scrollTop;
+    olderBtn.after(frag);
+    historyRenderedFrom = from;
+    messagesEl.scrollTop = prevTop + (messagesEl.scrollHeight - prevHeight);
+    updateOlderButton();
+  }
+
   function handleMessage(msg, isReplay) {
     switch (msg.type) {
       case 'session_state': {
@@ -1244,14 +1424,17 @@
         // DOM tozalandi — navbat kuzatuvi ham nolga tushadi, aks holda
         // mavjud bo'lmagan elementlarga ishora qilib qolardi.
         queuedIds.length = 0;
+        streamBubbles.length = 0;
         hideTyping();
         if (msg.projectId) sessionProjectId = msg.projectId;
         lastActivityAt = Date.now() - (Number(msg.lastActivityAgoMs) || 0);
+        // Dublikat/outbox tekshiruvi uchun id'lar BUTUN tarixdan olinadi —
+        // ekranda faqat oxirgi qismi chizilsa ham.
         const historyIds = new Set();
         for (const evt of msg.history || []) {
           if (evt.type === 'user_message' && evt.id) historyIds.add(evt.id);
-          handleMessage(evt, true);
         }
+        renderHistory(msg.history || []);
         setBusy(!!msg.busy);
         // Hali ack olmagan lokal xabarlar: tarixda bo'lmasa qayta chiziladi
         // va qayta yuboriladi — ekrandan yo'qolmaydi.
@@ -1297,13 +1480,25 @@
       case 'rx':
         onServerReceiving();
         break;
+      case 'assistant_delta':
+        if (!isReplay) onAssistantDelta(msg);
+        break;
       case 'assistant':
+        // Oqimda yig'ilgan pufakcha bo'lsa — o'shani yakunlaymiz (dublikat
+        // yo'q); aks holda (tarix, eski server) oddiy pufakcha.
+        if (!isReplay && finalizeStreamFor(msg)) {
+          showTypingAtEnd();
+          break;
+        }
         hideTyping();
         addBubble('assistant', msg.text);
         if (!isReplay) showTypingAtEnd();
         break;
       case 'tool_use':
         hideTyping();
+        // Matndan keyin tool boshlandi — yakuniy matni kelmagan pufakcha
+        // bo'lsa yopamiz (keyingi bo'laklar yangi pufakchaga tushadi).
+        if (!isReplay) finalizeAllStreams();
         addToolCard(msg.id, msg.name, msg.input);
         if (!isReplay) showTypingAtEnd();
         break;
@@ -1326,13 +1521,22 @@
           notify('Savol bor', first.question || 'Javob kerak');
         }
         break;
+      // Tarixdagi eski holat voqealari joriy holatni buzmasin: rejim va
+      // "band" holati `session_state`da aniq keladi. Bu ayniqsa "oldingi
+      // xabarlarni ko'rsatish"da muhim — u Claude ishlayotgan paytda ham
+      // bosilishi mumkin.
       case 'permission_mode':
-        setActiveMode(msg.mode);
+        if (!isReplay) setActiveMode(msg.mode);
         break;
       case 'busy':
-        setBusy(!!msg.value);
+        if (!isReplay) setBusy(!!msg.value);
         break;
       case 'result': {
+        if (isReplay) {
+          if (msg.isError) addSystemNote('⚠️ ' + (msg.message || 'Xatolik yuz berdi'));
+          break;
+        }
+        finalizeAllStreams();
         // Bitta navbat tugadi. Navbatda kutayotgan xabar bo'lsa — endi
         // uning navbati keldi, ya'ni ish DAVOM etadi va "band" holatini
         // saqlab qolamiz. Aks holda ish tugadi.
@@ -1351,7 +1555,10 @@
         if (settingsSheet.classList.contains('open')) renderRateLimits();
         break;
       case 'error':
-        setBusy(false);
+        if (!isReplay) {
+          finalizeAllStreams();
+          setBusy(false);
+        }
         addSystemNote('⚠️ ' + msg.message);
         break;
       // Sessiya boshqa qurilmada tozalandi/o'chirildi. Avval bu xabar umuman
@@ -1464,7 +1671,7 @@
   function releaseOldestQueued() {
     const msgId = queuedIds.shift();
     if (msgId) {
-      const line = messagesEl.querySelector(`.line.queued[data-msg-id="${CSS.escape(msgId)}"]`);
+      const line = renderTarget().querySelector(`.line.queued[data-msg-id="${CSS.escape(msgId)}"]`);
       if (line) {
         line.classList.remove('queued');
         const tag = line.querySelector('.queued-tag');
@@ -2533,29 +2740,66 @@
     }
   }
 
+  // ---------------- polling (faqat sahifa ko'rinib turganda) ----------------
+  // `*Wanted` — tab/drawer holati bo'yicha polling KERAKMI; taymerning
+  // o'zi esa faqat sahifa ko'rinib turganda ishlaydi. Avval telefon
+  // qulflangan yoki ilova fonda bo'lsa ham har 5s loyihalar, 5s holat
+  // (24 soatlik journalctl!) va 12s botlar so'ralardi — batareya, trafik va
+  // server yuklamasi behuda ketardi.
+  const PROJECTS_POLL_MS = 10000;
+  const BOT_POLL_MS = 12000;
+  const STATUS_POLL_MS = 15000;
+  let projectsPollTimer = null;
+  let botPollWanted = false;
+  let statusPollWanted = false;
+
+  function startProjectsPolling() {
+    if (projectsPollTimer) clearInterval(projectsPollTimer);
+    projectsPollTimer = document.hidden ? null : setInterval(fetchProjects, PROJECTS_POLL_MS);
+  }
+
   function startBotPolling() {
-    stopBotPolling();
-    botPollTimer = setInterval(loadBotList, 12000);
+    botPollWanted = true;
+    if (botPollTimer) clearInterval(botPollTimer);
+    botPollTimer = document.hidden ? null : setInterval(loadBotList, BOT_POLL_MS);
   }
 
   function stopBotPolling() {
+    botPollWanted = false;
     if (botPollTimer) { clearInterval(botPollTimer); botPollTimer = null; }
   }
 
   // VPS holati (protsessor/xotira/disk/xavfsizlik) — Claude'siz, to'g'ridan-to'g'ri
   // o'qiladi (0 token sarflanadi), shuning uchun "botlar" tabi bilan bir xil
-  // naqshda avtomatik yangilanadi: faqat shu tab ko'rinib turganda (10s),
+  // naqshda avtomatik yangilanadi: faqat shu tab ko'rinib turganda (15s),
   // drawer yopilsa yoki boshqa tabga o'tilsa to'xtaydi.
   function startStatusPolling() {
-    stopStatusPolling();
-    statusPollTimer = setInterval(() => loadStatus(true), 5000);
+    statusPollWanted = true;
+    if (statusPollTimer) clearInterval(statusPollTimer);
+    statusPollTimer = document.hidden ? null : setInterval(() => loadStatus(true), STATUS_POLL_MS);
   }
 
   function stopStatusPolling() {
+    statusPollWanted = false;
     if (statusPollTimer) { clearInterval(statusPollTimer); statusPollTimer = null; }
   }
 
-  // Qo'lda "hozir yangilash" — avtomatik yangilanishni (5s) kutmasdan.
+  // Sahifa yashirinsa — barcha taymerlar to'xtaydi (kerakligi eslab
+  // qolinadi); qaytganda — darhol bir marta yangilanib, qayta boshlanadi.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (projectsPollTimer) { clearInterval(projectsPollTimer); projectsPollTimer = null; }
+      if (botPollTimer) { clearInterval(botPollTimer); botPollTimer = null; }
+      if (statusPollTimer) { clearInterval(statusPollTimer); statusPollTimer = null; }
+      return;
+    }
+    fetchProjects();
+    startProjectsPolling();
+    if (botPollWanted) { loadBotList(); startBotPolling(); }
+    if (statusPollWanted) { loadStatus(true); startStatusPolling(); }
+  });
+
+  // Qo'lda "hozir yangilash" — avtomatik yangilanishni (15s) kutmasdan.
   if (statusRefreshBtn) {
     statusRefreshBtn.addEventListener('click', () => {
       statusRefreshBtn.classList.add('spin');
@@ -2672,24 +2916,63 @@
 
   let liveLogBtn = null;
 
+  const LOG_MAX_CHARS = 200000;
+  let logChars = 0;
+  let logPending = [];
+  let logPendingChars = 0;
+  let logFlushScheduled = false;
+
+  function flushLogChunks() {
+    logFlushScheduled = false;
+    if (!logPending.length) return;
+    // Foydalanuvchi yuqoriga chiqib o'qiyotgan bo'lsa pastga tortmaymiz.
+    const atBottom = fileViewerContent.scrollHeight - fileViewerContent.scrollTop
+      - fileViewerContent.clientHeight < 60;
+    const text = logPending.join('');
+    logPending = [];
+    logPendingChars = 0;
+    fileViewerContent.appendChild(document.createTextNode(text));
+    logChars += text.length;
+    // Cheksiz o'smasin — eng eski node'lar tashlanadi (oxirgisi qoladi).
+    while (logChars > LOG_MAX_CHARS && fileViewerContent.firstChild
+      && fileViewerContent.firstChild !== fileViewerContent.lastChild) {
+      const old = fileViewerContent.firstChild;
+      logChars -= (old.textContent || '').length;
+      old.remove();
+    }
+    if (atBottom) fileViewerContent.scrollTop = fileViewerContent.scrollHeight;
+  }
+
   function startLogStream(name) {
     stopLogStream();
     // Oqim ochilganda mavjud matn saqlanadi, yangi qatorlar ustiga qo'shiladi.
     logStream = new EventSource(`/api/pm2/${encodeURIComponent(name)}/logs/stream`);
     liveLogBtn.classList.add('on');
 
+    // ⚠️ Avval har bo'lakda `textContent += chunk` qilinardi: butun matn
+    // (200KB gacha) har safar qayta o'qilib, qayta parse qilinib, qayta
+    // layout bo'lardi — tez log oqimida telefon qotardi. Endi bo'laklar
+    // yig'iladi va bir kadrda (`requestAnimationFrame`) bitta matn
+    // node'i sifatida qo'shiladi; 200KB dan oshsa eng eski node'lar
+    // o'chiriladi (butun matnni qayta yozmasdan).
+    logChars = fileViewerContent.textContent.length;
+    logPending = [];
+    logPendingChars = 0;
     logStream.onmessage = (e) => {
       let chunk;
       try { chunk = JSON.parse(e.data); } catch { return; }
-      // Foydalanuvchi yuqoriga chiqib o'qiyotgan bo'lsa pastga tortmaymiz.
-      const atBottom = fileViewerContent.scrollHeight - fileViewerContent.scrollTop
-        - fileViewerContent.clientHeight < 60;
-      fileViewerContent.textContent += chunk;
-      // Cheksiz o'smasin — oxirgi ~200KB yetarli.
-      if (fileViewerContent.textContent.length > 200000) {
-        fileViewerContent.textContent = fileViewerContent.textContent.slice(-150000);
+      if (typeof chunk !== 'string' || !chunk) return;
+      logPending.push(chunk);
+      logPendingChars += chunk.length;
+      // Sahifa yashirin bo'lsa rAF ishlamaydi — kutayotgan bo'laklar ham
+      // chegaradan oshmasin.
+      while (logPendingChars > LOG_MAX_CHARS && logPending.length > 1) {
+        logPendingChars -= logPending.shift().length;
       }
-      if (atBottom) fileViewerContent.scrollTop = fileViewerContent.scrollHeight;
+      if (!logFlushScheduled) {
+        logFlushScheduled = true;
+        requestAnimationFrame(flushLogChunks);
+      }
     };
     logStream.addEventListener('error', () => {
       // Server xatosi yoki ulanish uzilishi — EventSource o'zi qayta ulanadi,
@@ -3172,6 +3455,6 @@
   loadInstanceConfig();
 
   fetchProjects();
-  setInterval(fetchProjects, 5000);
+  startProjectsPolling();
   connect();
 })();

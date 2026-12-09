@@ -121,13 +121,38 @@ async function readUptime() {
   }
 }
 
+// Og'ir o'qishlar uchun qisqa kesh. `readSshFailures` har chaqiruvda 24
+// soatlik `journalctl`ni to'liq o'qiydi, `readFail2ban` esa har jail uchun
+// alohida `fail2ban-client` jarayonini ishga tushiradi — "holat" tabi ochiq
+// turganda bu har 5-15 soniyada takrorlanardi. Bu ko'rsatkichlar daqiqalab
+// o'zgaradi, shuning uchun 60s eskirgan qiymat yetarli. Bir vaqtda kelgan
+// so'rovlar bitta jarayonni baham ko'radi (in-flight promise).
+const SLOW_CACHE_MS = 60 * 1000;
+
+function cached(fn, ttlMs) {
+  let value;
+  let at = 0;
+  let inflight = null;
+  return function cachedCall() {
+    if (at && Date.now() - at < ttlMs) return Promise.resolve(value);
+    if (inflight) return inflight;
+    inflight = fn()
+      .then((v) => { value = v; at = Date.now(); return v; })
+      .finally(() => { inflight = null; });
+    return inflight;
+  };
+}
+
+const readFail2banCached = cached(readFail2ban, SLOW_CACHE_MS);
+const readSshFailuresCached = cached(readSshFailures, SLOW_CACHE_MS);
+
 // Barcha ko'rsatkichlarni parallel yig'adi. Biri ishlamasa `null` qaytadi
 // va UI "mavjud emas" deb ko'rsatadi — butun panel yiqilmaydi.
 async function collect() {
   const [disk, fail2ban, ssh, uptime] = await Promise.all([
     readDisk(),
-    readFail2ban(),
-    readSshFailures(),
+    readFail2banCached(),
+    readSshFailuresCached(),
     readUptime(),
   ]);
   return {
@@ -142,4 +167,4 @@ async function collect() {
   };
 }
 
-module.exports = { collect };
+module.exports = { collect, cached };

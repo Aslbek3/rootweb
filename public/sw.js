@@ -17,7 +17,7 @@
 // Statik fayllar o'zgarganda uni oshiring (yoki deploy skriptida
 // avtomatlashtiring), aks holda foydalanuvchi eski qobiqni ko'rishda
 // davom etadi.
-const CACHE_VERSION = 'rootweb-v7';
+const CACHE_VERSION = 'rootweb-v8';
 
 // Faqat login talab qilmaydigan yoki o'zgarmas statik resurslar.
 const SHELL = [

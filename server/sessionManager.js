@@ -226,6 +226,9 @@ function createSession(projectId, cwd, description, botName) {
   let closedByCall = false;
   // "oxirgi faollik: Ns oldin" ko'rsatkichi uchun — har bir voqeada yangilanadi.
   let lastEventAt = Date.now();
+  // Hozir oqimda kelayotgan API xabarining id'si (`message_start`dan) —
+  // `assistant_delta` va yakuniy `assistant` voqealarini bog'lash uchun.
+  let streamMid = null;
   let cwdResolved = cwd;
   let sdkSessionId = (savedMeta && savedMeta.sdkSessionId) || null;
   // rootweb instansiyasi standart ravishda "avto" (acceptEdits) rejimda
@@ -365,6 +368,11 @@ function createSession(projectId, cwd, description, botName) {
     prompt: inputStream(),
     options: {
       cwd,
+      // Javob matnini bo'laklab (token-token) olish — `stream_event`
+      // (`SDKPartialAssistantMessage`, sdk.d.ts). Usiz ekranda Claude javobni
+      // to'liq yozib bo'lmaguncha faqat "generating" turardi. Bo'laklar
+      // `handleSdkMessage`da `assistant_delta` sifatida broadcast qilinadi.
+      includePartialMessages: true,
       // SDK ataylab 'default'da qoldiriladi (faqat 'plan' istisno): shunda
       // HAR BIR tool bizning `canUseTool`imizdan o'tadi va siyosat bitta
       // joyda — `bashPolicy.js`da — hal qilinadi. Agar bu yerga 'acceptEdits'
@@ -453,11 +461,31 @@ function createSession(projectId, cwd, description, botName) {
           persistSessionMeta(projectId, { sdkSessionId, cwd: cwdResolved, permissionMode, history });
         }
         break;
+      // Streaming: `event` — Anthropic API'ning xom oqim voqeasi
+      // (`BetaRawMessageStreamEvent`). Bizga faqat asosiy agent (subagent
+      // emas) matn bo'laklari kerak: `content_block_delta` + `text_delta`.
+      //
+      // ⚠️ `broadcast`, `emit` EMAS — bo'laklar tarixga (va diskdagi
+      // sessions_meta.json'ga) yozilmaydi, aks holda 500 voqealik tarix bir
+      // javobning yuzlab bo'laklari bilan to'lib qolardi. Tarixga faqat
+      // pastdagi yakuniy `assistant` xabari tushadi; klient uni `mid` orqali
+      // shu bo'laklardan yig'ilgan pufakcha bilan bog'laydi (dublikat yo'q).
+      case 'stream_event': {
+        if (message.parent_tool_use_id) break;
+        const ev = message.event || {};
+        if (ev.type === 'message_start' && ev.message) {
+          streamMid = ev.message.id || null;
+        } else if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta' && ev.delta.text) {
+          broadcast({ type: 'assistant_delta', mid: streamMid, idx: ev.index, text: ev.delta.text });
+        }
+        break;
+      }
       case 'assistant': {
         const content = (message.message && message.message.content) || [];
+        const mid = (message.message && message.message.id) || null;
         for (const block of content) {
           if (block.type === 'text' && block.text) {
-            emit({ type: 'assistant', text: block.text });
+            emit({ type: 'assistant', text: block.text, ...(mid ? { mid } : {}) });
           } else if (block.type === 'tool_use') {
             emit({ type: 'tool_use', id: block.id, name: block.name, input: block.input });
           }
