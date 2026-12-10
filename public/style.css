@@ -2073,3 +2073,223 @@ pre.has-copy .copy-btn {
     right: max(14px, calc((100% - var(--chat-max)) / 2));
   }
 }
+
+/* ============================================================
+   Dizayn-2: jadval, kod ranglari, navbat nusxasi, ixcham loyihalar,
+   tool kartochka (telefon), composer menyulari, limit belgisi
+   ============================================================ */
+
+/* --- markdown jadval --- */
+.line-content .table-wrap {
+  max-width: 100%;
+  overflow-x: auto; /* telefonda gorizontal scroll */
+  -webkit-overflow-scrolling: touch;
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.line-content table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 13px;
+  white-space: normal;
+}
+.line-content th, .line-content td {
+  padding: 6px 11px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.line-content th:last-child, .line-content td:last-child { border-right: none; }
+.line-content tbody tr:last-child td { border-bottom: none; }
+.line-content thead th {
+  background: var(--bg-elev-2);
+  color: var(--text);
+  font-weight: 600;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+.line-content .al-r { text-align: right; }
+.line-content .al-c { text-align: center; }
+
+/* --- kod ranglari (highlight.js): blok foni/ichki bo'shlig'i chatning o'z uslubida qoladi --- */
+.line-content pre code.hljs {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+:root[data-theme="light"] .line-content .hljs-keyword,
+:root[data-theme="light"] .line-content .hljs-doctag,
+:root[data-theme="light"] .line-content .hljs-template-tag,
+:root[data-theme="light"] .line-content .hljs-template-variable,
+:root[data-theme="light"] .line-content .hljs-type { color: #cf222e; }
+:root[data-theme="light"] .line-content .hljs-title,
+:root[data-theme="light"] .line-content .hljs-title.class_,
+:root[data-theme="light"] .line-content .hljs-title.function_ { color: #8250df; }
+:root[data-theme="light"] .line-content .hljs-attr,
+:root[data-theme="light"] .line-content .hljs-attribute,
+:root[data-theme="light"] .line-content .hljs-literal,
+:root[data-theme="light"] .line-content .hljs-meta,
+:root[data-theme="light"] .line-content .hljs-number,
+:root[data-theme="light"] .line-content .hljs-operator,
+:root[data-theme="light"] .line-content .hljs-variable,
+:root[data-theme="light"] .line-content .hljs-selector-attr,
+:root[data-theme="light"] .line-content .hljs-selector-class,
+:root[data-theme="light"] .line-content .hljs-selector-id { color: #0550ae; }
+:root[data-theme="light"] .line-content .hljs-string,
+:root[data-theme="light"] .line-content .hljs-regexp,
+:root[data-theme="light"] .line-content .hljs-meta .hljs-string { color: #0a3069; }
+:root[data-theme="light"] .line-content .hljs-built_in,
+:root[data-theme="light"] .line-content .hljs-symbol { color: #953800; }
+:root[data-theme="light"] .line-content .hljs-comment,
+:root[data-theme="light"] .line-content .hljs-quote { color: #6e7781; }
+:root[data-theme="light"] .line-content .hljs-name,
+:root[data-theme="light"] .line-content .hljs-selector-tag { color: #116329; }
+
+/* --- navbat oxiridagi bitta "Javobni nusxalash" --- */
+.turn-actions { padding: 2px 0 6px 18px; }
+.turn-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--text-dim);
+  font-family: var(--sans);
+  font-size: 12px;
+  padding: 4px 10px 4px 8px;
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease;
+}
+.turn-copy svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.turn-copy .copy-done { display: none; }
+.turn-copy.copied { color: var(--ok); border-color: var(--ok); }
+.turn-copy.copied svg:not(.copy-done) { display: none; }
+.turn-copy.copied .copy-done { display: block; }
+.turn-copy:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+@media (hover: hover) and (pointer: fine) {
+  .turn-copy:hover { color: var(--text); border-color: var(--text-dim); }
+}
+
+/* --- loyihalar paneli: bitta "+ Loyiha", ixcham qatorlar --- */
+.add-project-btn {
+  align-self: flex-start;
+  background: var(--accent);
+  border: none;
+  color: #fff;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 9px 16px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.add-project-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+@media (hover: hover) and (pointer: fine) {
+  .add-project-btn:hover { background: var(--accent-bright); }
+}
+.project-row { padding: 7px 6px 7px 12px; gap: 4px; }
+.project-row .row-badge { font-size: 10px; padding: 1px 6px; }
+button.icon-btn.project-more { display: none; flex-shrink: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .project-row .project-del { opacity: 0; transition: opacity .12s ease; }
+  .project-row:hover .project-del,
+  .project-row:focus-within .project-del { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .project-row button.icon-btn.project-del { display: none; }
+  .project-row button.icon-btn.project-more { display: inline-flex; }
+}
+
+/* --- tool kartochka: tugmalar sarlavha qatorida (kompyuter) / bosilganda ochiladi (telefon) --- */
+.tool-actions { display: contents; }
+@media (max-width: 699px) {
+  .tool-head { flex-wrap: wrap; row-gap: 6px; cursor: pointer; }
+  .tool-summary {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+  .tool-actions {
+    display: none;
+    flex-basis: 100%;
+    align-items: center;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+  }
+  .tool-card.open .tool-actions { display: flex; }
+  .tool-actions:empty { display: none !important; }
+}
+
+/* --- composer menyulari (ruxsat rejimi / Enter) --- */
+.pill-menu {
+  position: fixed;
+  z-index: 150;
+  min-width: 230px;
+  max-width: min(320px, calc(100vw - 16px));
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+  padding: 4px;
+}
+.pill-menu-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-family: var(--sans);
+  cursor: pointer;
+}
+.pill-menu-item.active { background: var(--accent-wash); }
+.pill-menu-title { font-size: 13.5px; font-weight: 600; }
+.pill-menu-desc { font-size: 11.5px; color: var(--text-dim); line-height: 1.35; }
+.pill-menu-item:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent-glow); }
+@media (hover: hover) and (pointer: fine) {
+  .pill-menu-item:hover { background: var(--bg-elev-3); }
+}
+
+/* --- topbar limit belgisi: "A · 33%" --- */
+.limit-badge {
+  flex-shrink: 0;
+  align-self: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 20px;
+  border: 1px solid currentColor;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.limit-badge.hidden { display: none; }
+.limit-badge.lvl-ok { color: var(--ok); }
+.limit-badge.lvl-warn { color: #e3b341; }
+:root[data-theme="light"] .limit-badge.lvl-warn { color: #b7861a; }
+.limit-badge.lvl-crit { color: var(--danger); }
+
+/* --- ko'p maydonli dialog ("+ Loyiha") --- */
+.dialog-form { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
+.dialog-field { display: block; }
+.dialog-field.hidden { display: none; }
+.dialog-label { display: block; margin-top: 10px; font-size: 12px; color: var(--text-dim); }
+.dialog-field .dialog-input { margin-top: 4px; }
+.dialog-input.invalid { border-color: var(--danger); }
+select.dialog-input { appearance: auto; }
+textarea.dialog-input { resize: vertical; min-height: 56px; }

@@ -35,6 +35,8 @@
              ro'yxat ochiladi (avval drawer -> tab -> tanlash kerak edi). -->
         <button type="button" class="cwd cwd-btn" id="cwdLabel" title="Loyihani almashtirish" aria-haspopup="listbox" aria-expanded="false">—</button>
         <span class="pm2-badge hidden" id="pm2StatusBadge"></span>
+        <!-- Faol hisobning haftalik limiti: "A · 33%". Ma'lumot bo'lmasa yashirin. -->
+        <a class="limit-badge hidden" id="limitBadge" href="/accounts.html" title="Haftalik limit"></a>
       </div>
       <div class="tl-actions">
         <button class="icon-btn" id="filesBtn" title="Fayllar va loyihalar (Ctrl+.)" aria-label="Fayllar va loyihalar">
@@ -104,8 +106,8 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             </button>
             <input type="file" id="composerFileInput" class="hidden" multiple>
-            <button type="button" id="modeBtn" class="mode-pill" data-mode="default" title="Ruxsat rejimi (bosib almashtiring)">Manual</button>
-            <button type="button" id="enterModeBtn" class="mode-pill enter-pill" title="Enter yuboradi (bosib almashtiring)">Enter ⏎</button>
+            <button type="button" id="modeBtn" class="mode-pill" data-mode="default" title="Ruxsat rejimi (bosib tanlang)">Ruxsat: so'raydi</button>
+            <button type="button" id="enterModeBtn" class="mode-pill enter-pill" title="Enter — yuborish (Shift+Enter — yangi qator). Bosib o'zgartiring">Enter ⏎</button>
           </div>
           <div class="composer-toolbar-right">
             <button type="button" id="stopBtn" title="To'xtatish" aria-label="To'xtatish">
@@ -135,22 +137,7 @@
     </div>
 
     <div class="drawer-panel" id="panelProjects">
-      <form id="addProjectForm" class="add-project-form">
-        <input type="text" id="newProjectPath" placeholder="mavjud papka yo'li" required>
-        <button type="submit" title="Qo'shish">+</button>
-      </form>
-      <button type="button" id="newProjectMetaToggle" class="new-project-toggle">+ kontekst / PM2 nomi (ixtiyoriy)</button>
-      <div id="newProjectMetaFields" class="create-project-form hidden">
-        <textarea id="newProjectDescription" placeholder="Loyiha haqida qisqa kontekst — Claude har safar suhbat boshlanganda avtomatik biladi (masalan: poster-02, @avtopost3_bot, sodda versiya)" rows="2"></textarea>
-        <input type="text" id="newProjectPm2Name" placeholder="PM2 process nomi (masalan poster-02), botlar panelida bog'lash uchun">
-      </div>
-
-      <button type="button" id="newProjectToggle" class="new-project-toggle">+ yangi loyiha papkasi yaratish</button>
-      <form id="createProjectForm" class="create-project-form hidden">
-        <input type="text" id="newProjectParent" placeholder="ota papka, masalan D:\Loyihalar" required>
-        <input type="text" id="newProjectName" placeholder="yangi papka nomi" required>
-        <button type="submit">yarat va och</button>
-      </form>
+      <button type="button" id="addProjectBtn" class="add-project-btn" title="Yangi loyiha qo'shish yoki yaratish">+ Loyiha</button>
 
       <div id="projectList" class="project-list"></div>
     </div>
