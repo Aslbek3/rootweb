@@ -61,16 +61,8 @@
   const pm2StatusBadge = document.getElementById('pm2StatusBadge');
   const rateLimitStats = document.getElementById('rateLimitStats');
   const rateLimitRefreshBtn = document.getElementById('rateLimitRefreshBtn');
-  const addProjectForm = document.getElementById('addProjectForm');
-  const newProjectPathInput = document.getElementById('newProjectPath');
-  const newProjectToggle = document.getElementById('newProjectToggle');
-  const newProjectMetaToggle = document.getElementById('newProjectMetaToggle');
-  const newProjectMetaFields = document.getElementById('newProjectMetaFields');
-  const newProjectDescriptionInput = document.getElementById('newProjectDescription');
-  const newProjectPm2NameInput = document.getElementById('newProjectPm2Name');
-  const createProjectForm = document.getElementById('createProjectForm');
-  const newProjectParentInput = document.getElementById('newProjectParent');
-  const newProjectNameInput = document.getElementById('newProjectName');
+  const addProjectBtn = document.getElementById('addProjectBtn');
+  const limitBadge = document.getElementById('limitBadge');
   const projectListEl = document.getElementById('projectList');
   const fileBreadcrumbEl = document.getElementById('fileBreadcrumb');
   const gotoRootBtn = document.getElementById('gotoRootBtn');
@@ -227,6 +219,25 @@
     return btn;
   }
 
+  // ```lang bloklariga highlight.js (fayl ko'rish oynasidagi kabi). FAQAT
+  // yakuniy render'da chaqiriladi — oqim paytida matn oddiy qoladi. Til
+  // aniq ko'rsatilmagan yoki hljs bilmaydigan bo'lsa blok o'zgarmaydi.
+  function highlightCode(container) {
+    if (!window.hljs) return;
+    for (const code of container.querySelectorAll('pre > code[data-lang]')) {
+      if (code.classList.contains('hljs')) continue;
+      const lang = code.dataset.lang.toLowerCase();
+      if (!window.hljs.getLanguage(lang)) continue;
+      try {
+        const out = window.hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true });
+        code.innerHTML = out.value;
+        code.classList.add('hljs', `language-${lang}`);
+      } catch { /* oddiy matn qoladi */ }
+    }
+  }
+  // highlight.js `defer` bilan yuklanadi — tarix undan oldin chizilgan bo'lsa, yuklangach qayta o'tiladi.
+  window.addEventListener('load', () => highlightCode(document));
+
   // Xabar ichidagi har bir kod blokiga nusxa tugmasini qo'shadi.
   function attachCodeCopyButtons(container) {
     for (const pre of container.querySelectorAll('pre')) {
@@ -265,6 +276,41 @@
       .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   }
 
+  // ---- GFM jadval: | a | b |  va  |---|---| qatori ----
+  const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+  const isTableSep = (line) => line.includes('|') && TABLE_SEP_RE.test(line);
+  const isTableRow = (line) => line.includes('|');
+
+  // Qatorni kataklarga ajratadi: chetdagi `|` olib tashlanadi, `\|` — oddiy belgi.
+  function splitTableRow(line) {
+    let s = line.trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+    const cells = [];
+    let cur = '';
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '\\' && s[i + 1] === '|') { cur += '|'; i++; }
+      else if (s[i] === '|') { cells.push(cur.trim()); cur = ''; }
+      else cur += s[i];
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  function renderTable(head, aligns, rows) {
+    const n = head.length;
+    const cls = (i) => (aligns[i] ? ` class="al-${aligns[i]}"` : '');
+    let html = '<div class="table-wrap"><table><thead><tr>';
+    for (let i = 0; i < n; i++) html += `<th${cls(i)}>${renderInline(head[i])}</th>`;
+    html += '</tr></thead><tbody>';
+    for (const r of rows) {
+      html += '<tr>';
+      for (let i = 0; i < n; i++) html += `<td${cls(i)}>${renderInline(r[i] || '')}</td>`;
+      html += '</tr>';
+    }
+    return html + '</tbody></table></div>';
+  }
+
   // Bitta blokni (kod bloklari orasidagi matnni) HTML'ga aylantiradi.
   function renderBlock(text) {
     const lines = text.split('\n');
@@ -281,7 +327,23 @@
       if (listOpen) { html += '</ul>'; listOpen = false; }
     };
 
-    for (const line of lines) {
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
+      if (li + 1 < lines.length && isTableRow(line) && isTableSep(lines[li + 1])) {
+        flushParagraph(); closeList();
+        const head = splitTableRow(line);
+        const aligns = splitTableRow(lines[li + 1]).map((c) => {
+          const l = c.startsWith(':');
+          const r = c.endsWith(':');
+          return l && r ? 'c' : (r ? 'r' : '');
+        });
+        const rows = [];
+        let j = li + 2;
+        while (j < lines.length && lines[j].trim() && isTableRow(lines[j])) { rows.push(splitTableRow(lines[j])); j++; }
+        html += renderTable(head, aligns, rows);
+        li = j - 1;
+        continue;
+      }
       const heading = line.match(/^(#{1,6})\s+(.*)$/);
       const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
       if (heading) {
@@ -311,11 +373,14 @@
     for (let i = 0; i < parts.length; i++) {
       if (i % 2 === 1) {
         let block = parts[i];
+        let lang = '';
         const firstLine = block.split('\n')[0];
         if (firstLine && !firstLine.includes(' ') && firstLine.length < 20) {
+          lang = firstLine;
           block = block.slice(firstLine.length + 1);
         }
-        html += `<pre><code>${block}</code></pre>`;
+        const langAttr = /^[\w+#.-]+$/.test(lang) ? ` data-lang="${lang}"` : '';
+        html += `<pre><code${langAttr}>${block}</code></pre>`;
       } else {
         html += renderBlock(parts[i]);
       }
@@ -367,6 +432,7 @@
       textEl.textContent = text;
     } else {
       textEl.innerHTML = renderMarkdown(text);
+      highlightCode(textEl);
       attachCodeCopyButtons(textEl);
     }
     content.appendChild(textEl);
@@ -385,6 +451,9 @@
 
   // Pastki qator: nusxa tugmasi (+ foydalanuvchi xabarida holat belgisi).
   function appendMeta(wrap, content, role, opts) {
+    // Assistant bo'laklari ostida nusxa tugmasi yo'q — bitta tugma navbat
+    // oxirida (`addTurnCopy`). Foydalanuvchi xabarida o'zgarishsiz.
+    if (role !== 'user') return;
     const meta = document.createElement('div');
     meta.className = 'msg-meta';
     meta.appendChild(makeCopyBtn(() => rawTextOf.get(wrap) || ''));
@@ -399,6 +468,43 @@
       meta.appendChild(st);
     }
     content.appendChild(meta);
+  }
+
+  // Navbat (turn) oxirida bitta "Javobni nusxalash": shu navbatdagi barcha
+  // assistant matnini birlashtiradi. Orqaga qarab: oxirgi foydalanuvchi
+  // xabari yoki oldingi navbat tugmasigacha (hali assistant topilmagan bo'lsa,
+  // navbatga qo'yilgan foydalanuvchi xabarlari o'tkazib yuboriladi).
+  function addTurnCopy() {
+    const kids = Array.from(renderTarget().children);
+    const texts = [];
+    let last = null;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const el = kids[i];
+      if (el.classList.contains('turn-actions')) break;
+      if (el.classList.contains('line')) {
+        if (el.classList.contains('assistant')) {
+          if (!last) last = el;
+          texts.unshift(rawTextOf.get(el) || '');
+        } else if (el.classList.contains('user') && last) break;
+      }
+    }
+    const text = texts.filter(Boolean).join('\n\n');
+    if (!last || !text) return;
+    const row = document.createElement('div');
+    row.className = 'turn-actions';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'turn-copy';
+    btn.innerHTML = COPY_SVG + '<span class="turn-copy-label">Javobni nusxalash</span>';
+    const label = btn.querySelector('.turn-copy-label');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      copyText(text, btn);
+      label.textContent = 'Nusxalandi';
+      setTimeout(() => { label.textContent = 'Javobni nusxalash'; }, 1400);
+    });
+    row.appendChild(btn);
+    last.after(row);
   }
 
   // ---------------- xabar holati: 🕓 → ✓ → ✓✓ / ⚠️ ----------------
@@ -528,8 +634,15 @@
     card.dataset.toolId = id;
     const tag = TOOL_TAGS[name] || name.toUpperCase();
     const summary = toolSummary(name, input);
-    card.innerHTML = `<div class="tool-head"><span class="tool-tag">[${escapeHtml(tag)}]</span><span class="tool-summary"></span><span class="tool-status"></span></div>`;
+    card.innerHTML = `<div class="tool-head"><span class="tool-tag">[${escapeHtml(tag)}]</span><span class="tool-summary"></span><span class="tool-status"></span><span class="tool-actions"></span></div>`;
     const head = card.querySelector('.tool-head');
+    // "buyruq / natija / nusxa" tugmalari .tool-actions ichida: kompyuterda
+    // avvalgidek sarlavha qatorida, telefonda esa kartochka bosilganda ochiladi.
+    const actions = card.querySelector('.tool-actions');
+    head.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      card.classList.toggle('open');
+    });
     card.querySelector('.tool-summary').textContent = summary;
 
     // Xom buyruq sarlavhada ko'rinmaydi, lekin kerak bo'lganda ochiladi.
@@ -555,12 +668,12 @@
         cmdToggle.setAttribute('aria-expanded', String(willShow));
         cmdToggle.classList.toggle('open', willShow);
       });
-      head.appendChild(cmdToggle);
+      actions.appendChild(cmdToggle);
       card.appendChild(cmdWrap);
     }
 
     // Nusxa olish — xom buyruq bo'lsa o'sha, aks holda sarlavha.
-    if (rawCmd || summary) head.appendChild(makeCopyBtn(() => rawCmd || summary));
+    if (rawCmd || summary) actions.appendChild(makeCopyBtn(() => rawCmd || summary));
     renderTarget().appendChild(card);
     scrollToBottom();
     return card;
@@ -581,7 +694,7 @@
     if (!output || card.querySelector('.tool-output.tool-result')) return;
 
     card.classList.add('expandable');
-    const head = card.querySelector('.tool-head');
+    const actions = card.querySelector('.tool-actions');
 
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -613,7 +726,7 @@
       if (willShow) scrollToBottom();
     });
 
-    head.appendChild(toggle);
+    actions.appendChild(toggle);
     card.appendChild(outWrap);
   }
 
@@ -957,6 +1070,7 @@
   function finalizeStream(sb, finalText) {
     const text = finalText != null ? finalText : sb.text;
     sb.textEl.innerHTML = renderMarkdown(text);
+    highlightCode(sb.textEl);
     attachCodeCopyButtons(sb.textEl);
     rawTextOf.set(sb.line, text);
     sb.line.classList.remove('streaming');
@@ -1562,9 +1676,11 @@
       case 'result': {
         if (isReplay) {
           if (msg.isError) addSystemNote('⚠️ ' + (msg.message || 'Xatolik yuz berdi'));
+          addTurnCopy();
           break;
         }
         finalizeAllStreams();
+        addTurnCopy();
         // Bitta navbat tugadi. Navbatda kutayotgan xabar bo'lsa — endi
         // uning navbati keldi, ya'ni ish DAVOM etadi va "band" holatini
         // saqlab qolamiz. Aks holda ish tugadi.
@@ -1725,9 +1841,11 @@
     enterSends = v;
     try { localStorage.setItem('rootwebEnterSends', v ? '1' : '0'); } catch { /* noop */ }
     if (enterModeBtn) {
-      enterModeBtn.textContent = v ? 'Enter ⏎' : 'Enter ↵';
+      enterModeBtn.textContent = v ? 'Enter ⏎' : 'Ctrl+Enter';
       enterModeBtn.classList.toggle('on', v);
-      const label = v ? 'Enter yuboradi (bosib almashtiring)' : 'Enter yangi qator (bosib almashtiring)';
+      const label = v
+        ? 'Enter — yuborish (Shift+Enter — yangi qator). Bosib o\'zgartiring'
+        : 'Ctrl+Enter — yuborish (Enter — yangi qator). Bosib o\'zgartiring';
       enterModeBtn.title = label;
       enterModeBtn.setAttribute('aria-label', label);
     }
@@ -1765,7 +1883,12 @@
   input.addEventListener('input', autoGrowInput);
   window.addEventListener('resize', autoGrowInput);
 
-  enterModeBtn.addEventListener('click', () => setEnterSends(!enterSends));
+  enterModeBtn.addEventListener('click', () => {
+    openPillMenu(enterModeBtn, [
+      { value: 'enter', label: 'Enter — yuborish', desc: 'Yangi qator: Shift+Enter' },
+      { value: 'ctrl', label: 'Ctrl+Enter — yuborish', desc: 'Enter — yangi qator (telefonda qulay)' },
+    ], enterSends ? 'enter' : 'ctrl', (v) => setEnterSends(v === 'enter'));
+  });
   setEnterSends(enterSends);
 
   stopBtn.addEventListener('click', () => {
@@ -1966,6 +2089,35 @@
 
   updateNotifyBtn();
 
+
+  // ---------------- limit belgisi (topbar): "A · 33%" ----------------
+  // Faol hisob, HAFTALIK foiz. /api/accounts/usage (serverdagi kesh) har 5
+  // daqiqada bir so'raladi; yashirin tabda to'xtaydi. Ma'lumot bo'lmasa
+  // (yangi faol hisob, xato) belgi ko'rsatilmaydi.
+  const LIMIT_POLL_MS = 5 * 60 * 1000;
+  let limitLastAt = 0;
+  function hideLimitBadge() { if (limitBadge) limitBadge.classList.add('hidden'); }
+  async function loadLimitBadge() {
+    if (!limitBadge || document.hidden) return;
+    limitLastAt = Date.now();
+    try {
+      const res = await fetch('/api/accounts/usage');
+      if (!res.ok) throw new Error('usage');
+      const data = await res.json();
+      const slot = data && data.slots && data.slots[data.active];
+      const pct = slot && slot.weekly ? Number(slot.weekly.percent) : NaN;
+      if (!Number.isFinite(pct)) { hideLimitBadge(); return; }
+      limitBadge.textContent = `${data.active} · ${Math.round(pct)}%`;
+      limitBadge.title = `Haftalik limit: ${Math.round(pct)}% (hisob ${data.active}). Hisoblar sahifasi`;
+      limitBadge.classList.remove('lvl-ok', 'lvl-warn', 'lvl-crit', 'hidden');
+      limitBadge.classList.add(pct > 90 ? 'lvl-crit' : (pct >= 70 ? 'lvl-warn' : 'lvl-ok'));
+    } catch { hideLimitBadge(); }
+  }
+  loadLimitBadge();
+  setInterval(loadLimitBadge, LIMIT_POLL_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - limitLastAt >= LIMIT_POLL_MS) loadLimitBadge();
+  });
 
   // ---------------- hisob (A/B) va telegram — sozlamalar qatoridagi holat ----------------
   // Haqiqiy ulash/almashtirish/sozlash endi alohida sahifalarda
@@ -2221,17 +2373,79 @@
   });
 
   const MODE_ORDER = ['default', 'plan', 'acceptEdits'];
-  const MODE_LABEL = { default: 'Manual', plan: 'Plan', acceptEdits: 'Avto' };
+  const MODE_LABEL = { default: "Ruxsat: so'raydi", plan: 'Reja', acceptEdits: 'Ruxsat: avto' };
+  const MODE_INFO = {
+    default: "Har bir fayl o'zgarishi va buyruq oldidan ruxsat so'raydi",
+    acceptEdits: "Fayl yozish so'rovsiz; xavfli buyruqlar baribir ruxsat so'raydi",
+    plan: "Faqat reja tuzadi, hech narsani o'zgartirmaydi",
+  };
+
+  // Pill tugmalari uchun qisqa tushuntirishli menyu (tugma tepasida ochiladi).
+  let pillMenuEl = null;
+  function closePillMenu() {
+    if (!pillMenuEl) return;
+    pillMenuEl.remove();
+    pillMenuEl = null;
+    document.removeEventListener('pointerdown', onPillMenuOutside, true);
+    document.removeEventListener('keydown', onPillMenuKey, true);
+  }
+  function onPillMenuOutside(e) {
+    if (pillMenuEl && !pillMenuEl.contains(e.target) && !e.target.closest('.mode-pill')) closePillMenu();
+  }
+  function onPillMenuKey(e) { if (e.key === 'Escape') closePillMenu(); }
+  function openPillMenu(anchor, items, current, onPick) {
+    const same = pillMenuEl && pillMenuEl.dataset.anchor === anchor.id;
+    closePillMenu();
+    if (same) return;
+    const menu = document.createElement('div');
+    menu.className = 'pill-menu';
+    menu.setAttribute('role', 'menu');
+    menu.dataset.anchor = anchor.id;
+    for (const it of items) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pill-menu-item' + (it.value === current ? ' active' : '');
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', String(it.value === current));
+      b.dataset.value = it.value;
+      const t = document.createElement('span');
+      t.className = 'pill-menu-title';
+      t.textContent = it.label;
+      const d = document.createElement('span');
+      d.className = 'pill-menu-desc';
+      d.textContent = it.desc;
+      b.appendChild(t);
+      b.appendChild(d);
+      b.addEventListener('click', () => { closePillMenu(); onPick(it.value); });
+      menu.appendChild(b);
+    }
+    document.body.appendChild(menu);
+    const r = anchor.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.bottom = (window.innerHeight - r.top + 6) + 'px';
+    pillMenuEl = menu;
+    document.addEventListener('pointerdown', onPillMenuOutside, true);
+    document.addEventListener('keydown', onPillMenuKey, true);
+  }
+
   function setActiveMode(mode) {
     modeBtn.dataset.mode = mode;
     modeBtn.textContent = MODE_LABEL[mode] || mode;
+    const info = MODE_INFO[mode] ? ` — ${MODE_INFO[mode]}` : '';
+    modeBtn.title = `Ruxsat rejimi: ${MODE_LABEL[mode] || mode}${info}. Bosib tanlang (Shift+Tab — keyingisi)`;
   }
   function cyclePermissionMode() {
     const idx = MODE_ORDER.indexOf(modeBtn.dataset.mode);
     const next = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
     send({ type: 'set_permission_mode', mode: next });
   }
-  modeBtn.addEventListener('click', cyclePermissionMode);
+  modeBtn.addEventListener('click', () => {
+    openPillMenu(modeBtn, [
+      { value: 'default', label: MODE_LABEL.default, desc: MODE_INFO.default },
+      { value: 'acceptEdits', label: MODE_LABEL.acceptEdits, desc: MODE_INFO.acceptEdits },
+      { value: 'plan', label: MODE_LABEL.plan, desc: MODE_INFO.plan },
+    ], modeBtn.dataset.mode, (mode) => send({ type: 'set_permission_mode', mode }));
+  });
 
   drawerTabs.forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2299,6 +2513,18 @@
     filesBadge.classList.toggle('pending', anyPending);
   }
 
+  async function deleteProject(p) {
+    const ok = await confirmDialog({
+      title: `"${p.label}" loyihasini o'chirish`,
+      message: "Fayllar va PM2'dagi tegishli bot/xizmat O'ZGARMAYDI — faqat shu ro'yxatdan va chat tarixi o'chadi.",
+      confirmText: "Ro'yxatdan o'chirish",
+      danger: true,
+    });
+    if (!ok) return;
+    await fetch(`/api/projects/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
+    fetchProjects();
+  }
+
   function renderProjectList() {
     projectListEl.innerHTML = '';
     if (!projectsList.length) {
@@ -2308,34 +2534,49 @@
     for (const p of projectsList) {
       const row = document.createElement('div');
       row.className = 'project-row' + (p.id === activeProjectId ? ' active' : '');
+      // Ixcham qator: nomi + kichik holat belgisi. To'liq yo'l faqat hover'da (title).
+      row.title = p.path;
       const info = document.createElement('div');
       info.className = 'project-info';
       const badge = p.pending > 0
-        ? '<span class="row-badge pending">ruxsat!</span>'
-        : (p.busy ? '<span class="row-badge busy">band</span>' : '');
-      info.innerHTML = `<div class="project-label"><span class="project-label-text"></span>${badge}</div><div class="project-path"></div>`;
+        ? '<span class="row-badge pending" title="ruxsat kutilmoqda">ruxsat!</span>'
+        : (p.busy ? '<span class="row-badge busy" title="ish bajarilmoqda">band</span>' : '');
+      info.innerHTML = `<div class="project-label"><span class="project-label-text"></span>${badge}</div>`;
       info.querySelector('.project-label-text').textContent = p.label;
-      info.querySelector('.project-path').textContent = p.path;
-      info.addEventListener('click', () => selectProject(p));
+      let longPressed = false;
+      info.addEventListener('click', () => {
+        if (longPressed) { longPressed = false; return; }
+        selectProject(p);
+      });
+      // O'chirish: kompyuterda qator ustiga kelganda (axlat), telefonda ⋯ tugmasi
+      // yoki qatorni uzoq bosish. Hammasi bitta tasdiqlash dialogiga olib boradi.
       const delBtn = document.createElement('button');
+      delBtn.type = 'button';
       delBtn.className = 'icon-btn project-del';
       delBtn.title = "O'chirish";
       delBtn.setAttribute('aria-label', "O'chirish");
       delBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"/><path d="M10 11v6M14 11v6"/></svg>';
-      delBtn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const ok = await confirmDialog({
-          title: `"${p.label}" loyihasini o'chirish`,
-          message: "Fayllar va PM2'dagi tegishli bot/xizmat O'ZGARMAYDI — faqat shu ro'yxatdan va chat tarixi o'chadi.",
-          confirmText: "Ro'yxatdan o'chirish",
-          danger: true,
-        });
-        if (!ok) return;
-        await fetch(`/api/projects/${encodeURIComponent(p.id)}`, { method: 'DELETE' });
-        fetchProjects();
-      });
+      delBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteProject(p); });
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'icon-btn project-more';
+      moreBtn.title = 'Boshqa amallar';
+      moreBtn.setAttribute('aria-label', 'Boshqa amallar');
+      moreBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>';
+      moreBtn.addEventListener('click', (e) => { e.stopPropagation(); deleteProject(p); });
+      let pressTimer = null;
+      const clearPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+      row.addEventListener('touchstart', () => {
+        clearPress();
+        pressTimer = setTimeout(() => { pressTimer = null; longPressed = true; deleteProject(p); }, 600);
+      }, { passive: true });
+      row.addEventListener('touchmove', clearPress, { passive: true });
+      row.addEventListener('touchend', clearPress);
+      row.addEventListener('touchcancel', clearPress);
+      row.addEventListener('contextmenu', (e) => { if (window.matchMedia('(pointer: coarse)').matches) e.preventDefault(); });
       row.appendChild(info);
       row.appendChild(delBtn);
+      row.appendChild(moreBtn);
       projectListEl.appendChild(row);
     }
   }
@@ -2387,75 +2628,48 @@
     }
   }
 
-  newProjectMetaToggle.addEventListener('click', () => {
-    newProjectMetaFields.classList.toggle('hidden');
-  });
-
-  addProjectForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const pathVal = newProjectPathInput.value.trim();
-    if (!pathVal) return;
-    try {
-      const res = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path: pathVal,
-          description: newProjectDescriptionInput.value.trim(),
-          pm2Name: newProjectPm2NameInput.value.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { addSystemNote('⚠️ ' + (data.error || 'Xatolik')); return; }
-      newProjectPathInput.value = '';
-      newProjectDescriptionInput.value = '';
-      newProjectPm2NameInput.value = '';
-      newProjectMetaFields.classList.add('hidden');
-      await fetchProjects();
-      selectProject(data.project);
-    } catch {
-      addSystemNote('⚠️ Serverga ulanib bo\'lmadi');
-    }
-  });
-
-  newProjectToggle.addEventListener('click', () => {
-    const willShow = createProjectForm.classList.contains('hidden');
-    createProjectForm.classList.toggle('hidden');
-    if (willShow && !newProjectParentInput.value && lastCwd) {
+  // "+ Loyiha" — bitta tugma, ma'lumotlar ui-core dialogida (avvalgi
+  // yo'l maydoni, kontekst/PM2 va "yangi papka" formalari shu yerga ko'chdi).
+  async function openAddProjectDialog() {
+    let parentGuess = '';
+    if (lastCwd) {
       const idx = Math.max(lastCwd.lastIndexOf('\\'), lastCwd.lastIndexOf('/'));
-      if (idx > 0) newProjectParentInput.value = lastCwd.slice(0, idx);
+      if (idx > 0) parentGuess = lastCwd.slice(0, idx);
     }
-  });
-
-  createProjectForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const parent = newProjectParentInput.value.trim();
-    const name = newProjectNameInput.value.trim();
-    if (!parent || !name) return;
+    const v = await window.RW.formDialog({
+      title: 'Yangi loyiha',
+      confirmText: "Qo'shish",
+      fields: [
+        { name: 'mode', label: 'Turi', type: 'select', options: [
+          { value: 'existing', label: "Mavjud papkani qo'shish" },
+          { value: 'new', label: 'Yangi papka yaratish' },
+        ] },
+        { name: 'path', label: "Papka yo'li", placeholder: "mavjud papka yo'li", required: true, showIf: (x) => x.mode === 'existing' },
+        { name: 'parent', label: 'Ota papka', placeholder: 'masalan /home/user/loyihalar', value: parentGuess, required: true, showIf: (x) => x.mode === 'new' },
+        { name: 'name', label: 'Yangi papka nomi', placeholder: 'yangi papka nomi', required: true, showIf: (x) => x.mode === 'new' },
+        { name: 'description', label: 'Kontekst (ixtiyoriy)', type: 'textarea', placeholder: 'Loyiha haqida qisqa kontekst — Claude suhbat boshida avtomatik biladi' },
+        { name: 'pm2Name', label: 'PM2 process nomi (ixtiyoriy)', placeholder: 'masalan poster-02 (botlar panelida bog\'lash uchun)' },
+      ],
+    });
+    if (!v) return;
+    const isNew = v.mode === 'new';
     try {
-      const res = await fetch('/api/projects/create', {
+      const res = await fetch(isNew ? '/api/projects/create' : '/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          parent,
-          name,
-          description: newProjectDescriptionInput.value.trim(),
-          pm2Name: newProjectPm2NameInput.value.trim(),
-        }),
+        body: JSON.stringify(isNew
+          ? { parent: v.parent, name: v.name, description: v.description || '', pm2Name: v.pm2Name || '' }
+          : { path: v.path, description: v.description || '', pm2Name: v.pm2Name || '' }),
       });
       const data = await res.json();
       if (!res.ok) { addSystemNote('⚠️ ' + (data.error || 'Xatolik')); return; }
-      newProjectNameInput.value = '';
-      newProjectDescriptionInput.value = '';
-      newProjectPm2NameInput.value = '';
-      newProjectMetaFields.classList.add('hidden');
-      createProjectForm.classList.add('hidden');
       await fetchProjects();
       selectProject(data.project);
     } catch {
       addSystemNote('⚠️ Serverga ulanib bo\'lmadi');
     }
-  });
+  }
+  addProjectBtn.addEventListener('click', openAddProjectDialog);
 
   gotoRootBtn.addEventListener('click', () => {
     browseRoot = '/root';

@@ -53,7 +53,7 @@ window.RW = window.RW || {};
 
   let openDialogCount = 0;
 
-  function buildDialog({ title, message, confirmText, cancelText, danger, input }) {
+  function buildDialog({ title, message, confirmText, cancelText, danger, input, fields }) {
     const overlay = document.createElement('div');
     overlay.className = 'dialog-overlay';
 
@@ -73,6 +73,61 @@ window.RW = window.RW || {};
       // Ko'p qatorli xabar (masalan "Fayllar O'ZGARMAYDI ...") saqlanadi.
       msgEl.textContent = message;
       sheet.appendChild(msgEl);
+    }
+
+    // Ko'p maydonli forma (masalan "+ Loyiha"): matn / ko'p qator / tanlov.
+    // `showIf(values)` — maydon boshqa maydonlar qiymatiga qarab ko'rinadi.
+    const controls = {};
+    if (fields) {
+      const form = document.createElement('div');
+      form.className = 'dialog-form';
+      for (const f of fields) {
+        const row = document.createElement('label');
+        row.className = 'dialog-field';
+        const lab = document.createElement('span');
+        lab.className = 'dialog-label';
+        lab.textContent = f.label || '';
+        let el;
+        if (f.type === 'select') {
+          el = document.createElement('select');
+          for (const o of f.options || []) {
+            const opt = document.createElement('option');
+            opt.value = o.value;
+            opt.textContent = o.label;
+            el.appendChild(opt);
+          }
+        } else if (f.type === 'textarea') {
+          el = document.createElement('textarea');
+          el.rows = 2;
+        } else {
+          el = document.createElement('input');
+          el.type = 'text';
+          el.autocomplete = 'off';
+        }
+        el.className = 'dialog-input';
+        el.name = f.name;
+        if (f.placeholder) el.placeholder = f.placeholder;
+        if (f.value != null) el.value = f.value;
+        row.appendChild(lab);
+        row.appendChild(el);
+        form.appendChild(row);
+        controls[f.name] = { el, row, def: f };
+      }
+      const values = () => {
+        const out = {};
+        for (const [k, c] of Object.entries(controls)) out[k] = c.el.value.trim();
+        return out;
+      };
+      const refresh = () => {
+        const v = values();
+        for (const c of Object.values(controls)) {
+          c.row.classList.toggle('hidden', !!(c.def.showIf && !c.def.showIf(v)));
+        }
+      };
+      form.addEventListener('input', refresh);
+      form.addEventListener('change', refresh);
+      refresh();
+      sheet.appendChild(form);
     }
 
     let inputEl = null;
@@ -100,19 +155,25 @@ window.RW = window.RW || {};
     sheet.appendChild(actions);
 
     overlay.appendChild(sheet);
-    return { overlay, sheet, okBtn, cancelBtn, inputEl };
+    return { overlay, sheet, okBtn, cancelBtn, inputEl, controls, hasFields: !!fields };
   }
 
   // Ichki umumiy dialog. `input` berilsa prompt, berilmasa confirm bo'ladi.
   function showDialog(opts) {
     return new Promise((resolve) => {
-      const { overlay, sheet, okBtn, cancelBtn, inputEl } = buildDialog(opts);
+      const { overlay, sheet, okBtn, cancelBtn, inputEl, controls, hasFields } = buildDialog(opts);
       const name = `dialog-${++openDialogCount}`;
       let settled = false;
 
       // Fokusni dialog ichida ushlab turish (focus trap) — avval drawer va
       // modal oynalarda bu umuman yo'q edi.
-      const focusables = () => sheet.querySelectorAll('button, input, textarea, [href]');
+      const focusables = () => sheet.querySelectorAll('button, input, textarea, select, [href]');
+      const visibleControls = () => Object.values(controls).filter((c) => !c.row.classList.contains('hidden'));
+      const formValues = () => {
+        const out = {};
+        for (const [k, c] of Object.entries(controls)) if (!c.row.classList.contains('hidden')) out[k] = c.el.value.trim();
+        return out;
+      };
       function onKeydown(e) {
         if (e.key === 'Tab') {
           const items = Array.from(focusables());
@@ -122,6 +183,9 @@ window.RW = window.RW || {};
           if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
           else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
         } else if (e.key === 'Enter' && inputEl && document.activeElement === inputEl) {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === 'Enter' && hasFields && document.activeElement && document.activeElement.tagName === 'INPUT') {
           e.preventDefault();
           finish(true);
         }
@@ -144,12 +208,19 @@ window.RW = window.RW || {};
 
       function finish(ok) {
         if (settled) return;
+        if (hasFields && ok) {
+          // Majburiy (ko'rinib turgan) maydon bo'sh bo'lsa dialog yopilmaydi.
+          const bad = visibleControls().find((c) => c.def.required && !c.el.value.trim());
+          if (bad) { bad.el.classList.add('invalid'); bad.el.focus(); return; }
+        }
         // `history.back()` -> popstate -> registered close -> settle
-        pendingResult = ok ? (inputEl ? inputEl.value.trim() : true) : (inputEl ? null : false);
+        pendingResult = hasFields
+          ? (ok ? formValues() : null)
+          : (ok ? (inputEl ? inputEl.value.trim() : true) : (inputEl ? null : false));
         requestCloseOverlay(name);
       }
 
-      let pendingResult = inputEl ? null : false;
+      let pendingResult = (inputEl || hasFields) ? null : false;
 
       okBtn.addEventListener('click', () => finish(true));
       cancelBtn.addEventListener('click', () => finish(false));
@@ -163,7 +234,9 @@ window.RW = window.RW || {};
 
       // Fokus: prompt bo'lsa maydonga, aks holda tasdiqlash tugmasiga.
       setTimeout(() => {
-        if (inputEl) { inputEl.focus(); inputEl.select(); } else okBtn.focus();
+        if (inputEl) { inputEl.focus(); inputEl.select(); }
+        else if (hasFields) { const first = visibleControls()[0]; if (first && first.el.tagName !== 'SELECT') first.el.focus(); else okBtn.focus(); }
+        else okBtn.focus();
       }, 40);
     });
   }
@@ -180,7 +253,14 @@ window.RW = window.RW || {};
       .then((v) => (typeof v === 'string' && v ? v : null));
   }
 
+  // Ko'p maydonli forma. `fields`: [{name, label, type, placeholder, value,
+  // required, options, showIf}]. Promise<{[name]: string}|null> qaytaradi.
+  function formDialog(opts) {
+    return showDialog(opts);
+  }
+
   Object.assign(window.RW, {
+    formDialog,
     openOverlay,
     requestCloseOverlay,
     hasOverlay,

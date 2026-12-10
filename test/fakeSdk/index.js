@@ -64,7 +64,25 @@ function textOf(content) {
   return content.filter((b) => b && b.type === 'text').map((b) => b.text).join('\n');
 }
 
+// "RICH" — bitta navbatda: matn -> tool -> markdown (jadval + kod bloki).
+const RICH_TEXT = [
+  'Natija:',
+  '',
+  '| Nom | Narx | Soni |',
+  '|:----|-----:|:----:|',
+  '| olma | 1200 | 3 |',
+  '| nok | 2500 | 12 |',
+  '',
+  '```js',
+  'const a = 1;',
+  'function f(x) { return x + a; }',
+  '```',
+].join('\n');
+
 function planFor(text) {
+  if (/\bRICH\b/.test(text)) {
+    return { preText: 'Avval jadval va kodni tayyorlayman.', tool: { name: 'Bash', command: 'echo salom' }, text: RICH_TEXT };
+  }
   if (/1 dan 40 gacha/.test(text)) return { text: numbersReply() };
   const tool = text.match(/TOOL:([A-Za-z]+):([^\n]+)/);
   if (tool) return { tool: { name: tool[1], command: tool[2].trim() }, text: 'Bajarildi.' };
@@ -92,6 +110,9 @@ function query({ prompt, options = {} } = {}) {
     const plan = planFor(textOf(msg && msg.message && msg.message.content));
     await sleep(FIRST_MS);
     if (closed) return;
+    if (plan.preText) {
+      push({ type: 'assistant', parent_tool_use_id: null, message: { id: rid('msg'), role: 'assistant', content: [{ type: 'text', text: plan.preText }] } });
+    }
     if (plan.tool) {
       const id = rid('toolu');
       const input = { command: plan.tool.command, description: 'soxta tool chaqiruvi' };

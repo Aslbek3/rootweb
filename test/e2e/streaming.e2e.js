@@ -77,8 +77,10 @@ async function streamingTests(browser) {
     check(await countAssistant() === finals.length, '(b) pufakchalar soni = yakuniy xabarlar soni (dublikat yo\'q)', `${await countAssistant()} / ${finals.length}`);
     check(await page.locator('.line.assistant.streaming').count() === 0, '(b) oqim holatida qolgan pufakcha yo\'q');
     const last = page.locator('.line.assistant').last();
-    check(await last.locator('.msg-meta .copy-btn').count() === 1, '(b) yakuniy pufakchada nusxa tugmasi bor');
-    await last.locator('.msg-meta .copy-btn').click();
+    await page.waitForSelector('.turn-copy', { timeout: 15000 });
+    check(await page.locator('.turn-copy').count() === 1, '(b) navbat oxirida bitta nusxa tugmasi bor');
+    check(await last.locator('.msg-meta .copy-btn').count() === 0, '(b) assistant pufakchasi ostida alohida tugma yo\'q');
+    await page.locator('.turn-copy').click();
     await sleep(300);
     const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
     check(clip === finals[finals.length - 1], '(b) nusxa yakuniy xom matnni berdi', `${clip.length} belgi`);

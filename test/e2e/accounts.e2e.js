@@ -104,6 +104,9 @@ async function main() {
       await page.fill('#password', srv.pw);
       await page.click('#loginForm button[type=submit]');
       await page.waitForURL(`${srv.base}/`, { timeout: 15000 });
+      // Bosh sahifadagi topbar limit belgisi ham shu endpoint'ni so'raydi — sanash accounts.html'dan boshlansin.
+      await sleep(800);
+      getCalls = 0;
       await page.goto(`${srv.base}/accounts.html`);
       await page.waitForSelector('#usageA .rl-row', { timeout: 10000 });
 

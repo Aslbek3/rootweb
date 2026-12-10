@@ -65,7 +65,10 @@ async function main() {
 
     // nusxa tugmalari (mobilda doim ko'rinadi)
     const userCopy = lineByText(T1).first().locator('.msg-meta .copy-btn');
-    const asstCopy = page.locator('.line.assistant .msg-meta .copy-btn').last();
+    // Assistant xabarida endi har bo'lak ostida emas, navbat oxirida bitta "Javobni nusxalash".
+    await page.waitForSelector('.turn-copy', { timeout: 15000 });
+    const asstCopy = page.locator('.turn-copy').last();
+    check(await page.locator('.line.assistant .msg-meta .copy-btn').count() === 0, 'assistant bo\'lagi ostida alohida nusxa tugmasi yo\'q');
     check(await userCopy.isVisible() && Number(await userCopy.evaluate((e) => getComputedStyle(e).opacity)) > 0, 'nusxa tugmasi user xabarida ko\'rinadi (mobil)');
     check(await asstCopy.isVisible() && Number(await asstCopy.evaluate((e) => getComputedStyle(e).opacity)) > 0, 'nusxa tugmasi assistant xabarida ko\'rinadi (mobil)');
     await userCopy.click();
@@ -122,10 +125,10 @@ async function main() {
     const dp = await dctx.newPage();
     watch(dp);
     await dp.goto(`${SITE}/`);
-    await dp.waitForSelector('.line.assistant .msg-meta .copy-btn', { timeout: 15000 });
-    const btn = dp.locator('.line.assistant .msg-meta .copy-btn').last();
+    await dp.waitForSelector('.line.user .msg-meta .copy-btn', { timeout: 15000 });
+    const btn = dp.locator('.line.user .msg-meta .copy-btn').last();
     const before = Number(await btn.evaluate((e) => getComputedStyle(e).opacity));
-    await dp.locator('.line.assistant').last().hover();
+    await dp.locator('.line.user').last().hover();
     await sleep(300);
     const after = Number(await btn.evaluate((e) => getComputedStyle(e).opacity));
     check(before === 0 && after === 1, 'kompyuterda nusxa tugmasi hover\'da chiqadi', `opacity ${before} -> ${after}`);
