@@ -12,6 +12,12 @@ const path = require('path');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-sess-test-'));
 process.env.CLAUDE_CONFIG_DIR = path.join(root, 'claude-config');
+// Zaxira vaqtlari test uchun qisqartiriladi (haqiqiy: 3s / 5 daqiqa / 30s).
+const SETTLE_MS = 150;
+const MAX_QUIET_MS = 400;
+process.env.RESULT_SETTLE_MS = String(SETTLE_MS);
+process.env.PENDING_EVICT_MAX_QUIET_MS = String(MAX_QUIET_MS);
+process.env.PENDING_EVICT_SWEEP_MS = '50';
 const srvDir = path.join(root, 'server');
 fs.mkdirSync(path.join(srvDir, 'data'), { recursive: true });
 for (const f of fs.readdirSync(path.join(__dirname, '..', 'server'))) {
@@ -113,3 +119,77 @@ test('belgisiz sessiya navbat tugaganda yopilmaydi', async () => {
   assert.strictEqual(sm.getOrCreateSession('p-normal', root, '', null), s);
 });
 
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const status = { type: 'system', subtype: 'status' };
+const lastQ = () => sdk.queries[sdk.queries.length - 1];
+
+// VPS'dagi haqiqiy SDK bilan sinaldi: 3 ta tez xabar -> SDK 2- va 3-sini
+// birlashtirdi -> 2 ta result. Bu yerda eng og'ir holat: 3 push, 1 result.
+test('birlashtirilgan navbat (3 push, 1 result) — jimlikdan keyin sessiya idle', async () => {
+  const s = sm.getOrCreateSession('p-merged', root, '', null);
+  const q = lastQ();
+  s.pushUserMessage('bir', [], 'g1');
+  s.pushUserMessage('ikki', [], 'g2');
+  s.pushUserMessage('uch', [], 'g3');
+  await tick();
+  assert.strictEqual(q.received.length, 3, 'SDK uchala xabarni oldi — navbat bo\'sh');
+  q.push(result);
+  await tick();
+  // darhol emas: birlashgan navbat hali ishlayotgan bo'lishi mumkin
+  assert.strictEqual(s.isIdle(), false);
+  await sleep(SETTLE_MS + 60);
+  assert.strictEqual(s.isIdle(), true, 'jimlikdan keyin navbat tugagan deb hisoblandi');
+  assert.strictEqual(q.closed, false, 'belgisiz sessiya yopilmaydi');
+});
+
+test('birlashtirilgan navbat: belgili sessiya jimlikdan keyin yopiladi', async () => {
+  const s = sm.getOrCreateSession('p-merged-evict', root, '', null);
+  const q = lastQ();
+  s.pushUserMessage('bir', [], 'h1');
+  s.pushUserMessage('ikki', [], 'h2');
+  s.pushUserMessage('uch', [], 'h3');
+  await tick();
+  sm.evictAllSessions('account_switch');
+  assert.strictEqual(q.closed, false);
+  q.push(result);
+  await sleep(SETTLE_MS + 60);
+  assert.strictEqual(q.closed, true, 'navbat tugagach yopildi');
+  assert.notStrictEqual(sm.getOrCreateSession('p-merged-evict', root, '', null), s);
+});
+
+test("result'dan keyin SDK xabari kelsa (birlashgan navbat ishlayapti) — yopilmaydi", async () => {
+  const s = sm.getOrCreateSession('p-still', root, '', null);
+  const q = lastQ();
+  s.pushUserMessage('bir', [], 'k1');
+  s.pushUserMessage('ikki', [], 'k2');
+  s.pushUserMessage('uch', [], 'k3');
+  await tick();
+  sm.evictAllSessions('account_switch');
+  q.push(result);
+  q.push(status); // birlashgan navbat boshlandi
+  await sleep(SETTLE_MS + 60);
+  assert.strictEqual(q.closed, false, 'ish davom etayotgan sessiya yopilmadi');
+  assert.strictEqual(s.isIdle(), false);
+  // birlashgan navbatning natijasi keldi -> jimlikdan keyin yopiladi
+  q.push(result);
+  await sleep(SETTLE_MS + 60);
+  assert.strictEqual(q.closed, true);
+});
+
+test('hisoblagich qotsa ham: uzoq jimlikdan keyin majburan yopiladi', async () => {
+  const s = sm.getOrCreateSession('p-stuck', root, '', null);
+  const q = lastQ();
+  s.pushUserMessage('bir', [], 'n1');
+  s.pushUserMessage('ikki', [], 'n2');
+  await tick();
+  sm.evictAllSessions('account_switch');
+  q.push(result);
+  q.push(status); // jimlik tekshiruvini bekor qiladi, keyin hech narsa kelmaydi
+  await sleep(SETTLE_MS + 60);
+  assert.strictEqual(q.closed, false);
+  assert.strictEqual(s.isIdle(), false, 'hisoblagich 0 ga tushmadi');
+  await sleep(MAX_QUIET_MS + 150);
+  assert.strictEqual(q.closed, true, '5 daqiqalik (testda qisqa) zaxira yopdi');
+  assert.strictEqual(sm.pendingEvictCount(), 0);
+});

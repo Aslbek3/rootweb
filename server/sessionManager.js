@@ -30,6 +30,18 @@ const EDIT_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit']);
 // uchun sekin lekin DAVOM etayotgan vazifalar (masalan uzoq bash buyrug'i)
 // noto'g'ri to'xtatilmaydi, faqat chindan HECH NARSA kelmay qolgan hollar.
 const BUSY_WATCHDOG_MS = Number(process.env.BUSY_WATCHDOG_MS) || 10 * 60 * 1000;
+// `turnsInFlight` zaxirasi: SDK navbatdagi bir nechta xabarni BITTA navbatga
+// birlashtirishi mumkin (VPS'da sinaldi: 3 ta tez xabar -> 2 ta `result`),
+// u holda hisoblagich hech qachon 0 ga tushmasdi. `result`dan keyin shuncha
+// vaqt SDK'dan hech qanday xabar kelmasa (navbat bo'sh, ruxsat/savol yo'q) —
+// navbat tugagan deb hisoblanadi. Darhol 0 qilinmaydi: birinchi `result`
+// paytida SDK qolgan xabarlarni ALLAQACHON olgan va birlashgan navbat hali
+// ishlayotgan bo'ladi (sinovda yana ~2s) — u `system:status` bilan boshlanadi.
+const RESULT_SETTLE_MS = Number(process.env.RESULT_SETTLE_MS) || 3000;
+// Yopilishi kutilayotgan sessiya shuncha vaqt jim tursa va band bo'lmasa —
+// hisoblagichdan qat'i nazar majburan yopiladi (oxirgi zaxira).
+const PENDING_EVICT_MAX_QUIET_MS = Number(process.env.PENDING_EVICT_MAX_QUIET_MS) || 5 * 60 * 1000;
+const PENDING_EVICT_SWEEP_MS = Number(process.env.PENDING_EVICT_SWEEP_MS) || 30 * 1000;
 
 // Muloqot uslubi ko'rsatmasi — har bir sessiyaning tizim promptiga
 // qo'shiladi (`systemPrompt.append`).
@@ -245,6 +257,11 @@ function createSession(projectId, cwd, description, botName) {
   // natijada false bo'ladi, holbuki SDK keyingi (navbatdagi) xabarni allaqachon
   // olgan bo'lishi mumkin — "navbat tugadi"ni shu hisoblagich aniqlaydi.
   let turnsInFlight = 0;
+  // SDK'dan kelgan har bir xabar (klientga yuborilmaydiganlari ham, masalan
+  // `system:status`) — zaxira tekshiruvlari "jimlik"ni shu bilan o'lchaydi.
+  let sdkSeq = 0;
+  let lastSdkAt = Date.now();
+  let settleTimer = null;
   let watchdogTimer = null;
   let watchdogFired = false;
   // Sessiya o'ldimi: SDK oqimi tugagan/xato bergan, watchdog ishlagan yoki
@@ -501,7 +518,29 @@ function createSession(projectId, cwd, description, botName) {
     rebuildCommands();
   }).catch(() => { /* jarayon ishga tushmadi — ro'yxat bo'sh qoladi */ });
 
+  // `result`dan keyin: hisoblagich 0 bo'lsa darhol, aks holda (birlashgan
+  // navbat bo'lishi mumkin) RESULT_SETTLE_MS jimlikdan keyin navbat tugagan
+  // deb hisoblanadi. Yopilishi kutilayotgan sessiya shu yerda yopiladi.
+  function afterResult() {
+    if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+    if (turnsInFlight === 0) {
+      if (pendingEvict.has(projectId)) setImmediate(() => pendingEvict.onIdle(projectId));
+      return;
+    }
+    const seqAtResult = sdkSeq;
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      if (dead || busy || sdkSeq !== seqAtResult) return;
+      if (messageQueue.length || pendingPermissions.size || pendingQuestions.size) return;
+      turnsInFlight = 0;
+      if (pendingEvict.has(projectId)) pendingEvict.onIdle(projectId);
+    }, RESULT_SETTLE_MS);
+    if (settleTimer.unref) settleTimer.unref();
+  }
+
   function handleSdkMessage(message) {
+    sdkSeq += 1;
+    lastSdkAt = Date.now();
     // Har qanday xabar — stream hali tirik, hali chindan ishlayapti degani.
     armWatchdog();
     switch (message.type) {
@@ -610,8 +649,8 @@ function createSession(projectId, cwd, description, botName) {
           message: message.is_error ? (message.errors || []).join('; ') : undefined,
         });
         // Hisob almashtirilganda band bo'lgan sessiya — navbat tugagach yopiladi
-        // (`pendingEvict.js`). setImmediate: natija klientlarga yetib borsin.
-        if (pendingEvict.has(projectId)) setImmediate(() => pendingEvict.onIdle(projectId));
+        // (`pendingEvict.js`); hisoblagich zaxirasi ham shu yerda.
+        afterResult();
         break;
       default:
         break;
@@ -760,6 +799,7 @@ function createSession(projectId, cwd, description, botName) {
       closedByCall = true;
       dead = true;
       disarmWatchdog();
+      if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
       try { q.close(); } catch { /* noop */ }
     },
     // Bu sessiya almashtirilayotganini unga ulangan BOSHQA klientlarga
@@ -808,6 +848,11 @@ function createSession(projectId, cwd, description, botName) {
     isIdle() {
       return !busy && pendingPermissions.size === 0 && pendingQuestions.size === 0
         && messageQueue.length === 0 && turnsInFlight === 0;
+    },
+    // Majburiy yopish uchun: band emas va oxirgi faollikdan (SDK xabari yoki
+    // klientga voqea) shuncha ms o'tdi.
+    quietMs() {
+      return busy ? 0 : Date.now() - Math.max(lastSdkAt, lastEventAt);
     },
     // Boshqa sessiyaning init'idan yangi skill nomlari bilinganda.
     refreshCommands() {
@@ -914,9 +959,13 @@ if (idleSweep.unref) idleSweep.unref();
 const pendingEvict = createPendingEvict({
   get: (id) => sessions.get(id),
   isIdle: (session) => session.isIdle(),
+  isStale: (session) => session.quietMs() >= PENDING_EVICT_MAX_QUIET_MS,
   evict: (id, reason) => evictSession(id, reason),
   log: (m) => console.log(m),
 });
+
+const pendingEvictSweep = setInterval(() => pendingEvict.sweep(), PENDING_EVICT_SWEEP_MS);
+if (pendingEvictSweep.unref) pendingEvictSweep.unref();
 
 function evictAllSessions(reason) {
   return pendingEvict.evictAll([...sessions.keys()], reason);

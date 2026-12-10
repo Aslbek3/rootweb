@@ -9,10 +9,14 @@
 // navbatda xabar yo'q) u yopiladi — keyingi xabar yangi hisob bilan
 // ochilgan sessiyaga tushadi.
 //
+// Zaxira: hisoblagich biror sabab bilan 0 ga tushmasa ham, belgili sessiya
+// uzoq jim tursa (`isStale`, odatda 5 daqiqa, band emas) `sweep()` uni
+// majburan yopadi.
+//
 // Belgi sessiya OBYEKTIGA bog'lanadi (id'ga emas): sessiya boshqa yo'l bilan
 // yopilib, shu loyiha uchun yangisi ochilgan bo'lsa, yangisi yopilmaydi.
 
-function createPendingEvict({ get, isIdle, evict, log = () => {} }) {
+function createPendingEvict({ get, isIdle, isStale = () => false, evict, log = () => {} }) {
   const pending = new Map(); // projectId -> { ref, reason, since }
 
   // Belgi hali amaldagi sessiyaga tegishlimi; eskirgan bo'lsa tozalanadi.
@@ -58,6 +62,20 @@ function createPendingEvict({ get, isIdle, evict, log = () => {} }) {
     return true;
   }
 
+  // Davriy chaqiriladi: uzoq jim turgan belgili sessiyalarni majburan yopadi.
+  function sweep() {
+    let closed = 0;
+    for (const id of [...pending.keys()]) {
+      const e = current(id);
+      if (!e || !isStale(e.ref)) continue;
+      if (!evict(id, `${e.reason}_timeout`)) continue;
+      pending.delete(id);
+      closed += 1;
+      log(`[sessions] ${id}: uzoq jim turdi — yangi hisob uchun majburan yopildi (${e.reason})`);
+    }
+    return closed;
+  }
+
   function count() {
     for (const id of [...pending.keys()]) current(id);
     return pending.size;
@@ -66,6 +84,7 @@ function createPendingEvict({ get, isIdle, evict, log = () => {} }) {
   return {
     evictAll,
     onIdle,
+    sweep,
     count,
     has: (id) => !!current(id),
     forget: (id) => { pending.delete(id); },
