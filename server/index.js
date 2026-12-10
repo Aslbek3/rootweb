@@ -805,7 +805,7 @@ app.post('/api/accounts/submit', (req, res) => {
 //
 // ⚠️ rootweb'da bu HAQIQIY root hisobi (`/root/.claude/.credentials.json`,
 // terminal `claude` bilan UMUMIY — CLAUDE.md'ga qarang) — shu sabab
-// almashtirish faqat bu veb-ilovaga emas, Aslbekning terminaldagi shaxsiy
+// almashtirish faqat bu veb-ilovaga emas, egasining terminaldagi shaxsiy
 // `claude` sessiyalariga ham ta'sir qiladi.
 app.post('/api/accounts/switch', async (req, res) => {
   const { slot } = req.body || {};
