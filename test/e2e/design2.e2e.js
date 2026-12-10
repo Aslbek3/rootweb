@@ -91,15 +91,20 @@ async function chatTests(browser, srv, mobile) {
     await page.locator('.pill-menu-item[data-value="acceptEdits"]').click();
     await page.waitForFunction(() => document.getElementById('modeBtn').textContent.trim() === 'Ruxsat: avto', null, { timeout: 5000 })
       .then(() => check(true, `${tag}: "Ruxsat: avto" tanlandi`), () => check(false, `${tag}: "Ruxsat: avto" tanlandi`));
-    check(/Enter — yuborish/.test(await page.locator('#enterModeBtn').getAttribute('title')), `${tag}: Enter tugmasida title "Enter — yuborish"`);
-    await page.click('#enterModeBtn');
-    await page.waitForSelector('.pill-menu .pill-menu-item', { timeout: 3000 });
-    const enterItems = await page.locator('.pill-menu .pill-menu-title').allTextContents();
-    check(enterItems.join('|') === 'Enter — yuborish|Ctrl+Enter — yuborish', `${tag}: Enter menyusi izohlari`, enterItems.join('|'));
-    await page.locator('.pill-menu-item[data-value="ctrl"]').click();
-    check(/Ctrl\+Enter — yuborish/.test(await page.locator('#enterModeBtn').getAttribute('title')), `${tag}: Ctrl+Enter tanlangach title o'zgardi`);
-    await page.click('#enterModeBtn');
-    await page.locator('.pill-menu-item[data-value="enter"]').click();
+    if (mobile) {
+      // Sensorli qurilmada Enter tugmasi yashirin (pointer: coarse) — layout.e2e.js ham tekshiradi.
+      check(!(await page.locator('#enterModeBtn').isVisible()), `${tag}: sensorli qurilmada Enter tugmasi yashirin`);
+    } else {
+      check(/Enter — yuborish/.test(await page.locator('#enterModeBtn').getAttribute('title')), `${tag}: Enter tugmasida title "Enter — yuborish"`);
+      await page.click('#enterModeBtn');
+      await page.waitForSelector('.pill-menu .pill-menu-item', { timeout: 3000 });
+      const enterItems = await page.locator('.pill-menu .pill-menu-title').allTextContents();
+      check(enterItems.join('|') === 'Enter — yuborish|Ctrl+Enter — yuborish', `${tag}: Enter menyusi izohlari`, enterItems.join('|'));
+      await page.locator('.pill-menu-item[data-value="ctrl"]').click();
+      check(/Ctrl\+Enter — yuborish/.test(await page.locator('#enterModeBtn').getAttribute('title')), `${tag}: Ctrl+Enter tanlangach title o'zgardi`);
+      await page.click('#enterModeBtn');
+      await page.locator('.pill-menu-item[data-value="enter"]').click();
+    }
 
     // --- boy javob: matn -> tool -> jadval + kod ---
     await page.fill('#input', 'Boy javob sinovi RICH');
