@@ -106,6 +106,14 @@ function createAccounts(opts = {}) {
   // eski hisob tokenini jonli faylga yozib, yangisini buzib qo'yishi mumkin.
   const holds = new Set();
   let switching = false;
+  const now = opts.now || Date.now;
+  // Oxirgi almashtirish vaqti (xotirada): shundan keyingi qisqa oynada faol
+  // hisob uchun limit so'rovi qilinmaydi (`accountUsage.js`) — sessiyalar
+  // ishga tushib, kerak bo'lsa tokenni O'ZLARI yangilab olsin.
+  let lastSwitchAt = 0;
+  // Jonli fayl bo'sh tokenga aylanganini bir marta (o'tish paytida) logga
+  // yozish uchun — har 10 daqiqada bir xil ogohlantirish to'planmasin.
+  let liveInvalid = false;
   async function hold(fn) {
     while (switching) await chain;
     const p = Promise.resolve().then(fn);
@@ -159,7 +167,14 @@ function createAccounts(opts = {}) {
     const active = getActive();
     const slots = {};
     for (const s of SLOTS) slots[s] = getSlotInfo(s);
-    return { active, slots };
+    return { active, slots, live: liveStatus() };
+  }
+
+  // Jonli credentials holati (tokensiz): 'ok' | 'invalid' (bo'sh token) | 'missing'.
+  function liveStatus() {
+    const live = readLive();
+    if (!live) return 'missing';
+    return isValidCredentials(live) ? 'ok' : 'invalid';
   }
 
   function readLive() {
@@ -182,10 +197,19 @@ function createAccounts(opts = {}) {
     if (!slot) return { synced: false, reason: 'slot-empty' };
     const live = readLive();
     if (!live) return { synced: false, reason: 'no-live' };
+    // ⚠️ Jonli fayl bo'sh tokenga aylangan (odatda: refresh poygasida
+    // yutqazgan CLI jarayoni faylni bo'shatadi). Slotdagi oxirgi nusxani
+    // jonli faylga QAYTARILMAYDI — uning refresh tokeni o'sha poygada
+    // allaqachon ishlatib bo'lingan bo'lishi mumkin. Faqat ogohlantiramiz:
+    // accounts sahifasi `live: 'invalid'`ni ko'rsatadi.
     if (!isValidCredentials(live)) {
-      log(`ogohlantirish: jonli credentials yaroqsiz (token bo'sh) — ${active} slotiga yozilmadi`);
+      if (!liveInvalid) {
+        log(`DIQQAT: jonli credentials bo'sh tokenga aylandi (faol slot ${active}) — avtomatik tiklanmaydi, ${active} slotiga yozilmadi; accounts sahifasida hisobni qayta ulang`);
+      }
+      liveInvalid = true;
       return { synced: false, reason: 'invalid-live' };
     }
+    liveInvalid = false;
     if (JSON.stringify(live) === JSON.stringify(slot.credentials)) return { synced: false, reason: 'unchanged' };
     const status = await readStatus();
     if (!status || !status.loggedIn || !status.email) {
@@ -260,6 +284,8 @@ function createAccounts(opts = {}) {
         const fresh = readSlot(slot) || data;
         writeSecretAtomic(credentialsPath, fresh.credentials);
         setActiveFlag(slot);
+        lastSwitchAt = now();
+        liveInvalid = false;
         return { email: fresh.email, subscriptionType: fresh.subscriptionType, orgName: fresh.orgName };
       } finally {
         switching = false;
@@ -276,12 +302,17 @@ function createAccounts(opts = {}) {
     if (syncTimer.unref) syncTimer.unref();
   }
 
-  hardenPermissions();
+  // Ruxsatlarni tuzatish modul yuklanganda EMAS, server ishga tushganda
+  // (`index.js`) bajariladi: testlar `require('./accounts')` qilganda
+  // haqiqiy server/data/accounts'ga umuman tegilmasin (QAT'IY QOIDA).
 
   return {
+    hardenPermissions,
     SLOTS,
     CREDENTIALS_PATH: credentialsPath,
     listAccounts,
+    liveStatus,
+    getLastSwitchAt: () => lastSwitchAt,
     getActive,
     readSlot,
     writeSlot,

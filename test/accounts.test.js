@@ -165,3 +165,21 @@ test('snapshotAfterLogin: yaroqli login slotga 600 bilan saqlanadi va faol bo\'l
     if (process.platform !== 'win32') assert.strictEqual(fs.statSync(t.slotPath('B')).mode & 0o777, 0o600);
   } finally { t.cleanup(); }
 });
+
+test("jonli fayl bo'sh tokenga aylansa: slotdan QAYTARILMAYDI, bir marta ogohlantiradi, listAccounts 'invalid'", async () => {
+  const t = setup({ active: 'B' });
+  try {
+    const slotBefore = fs.readFileSync(t.slotPath('B'), 'utf8');
+    assert.strictEqual(t.acc.listAccounts().live, 'ok');
+    t.writeLive(emptyCreds());
+    const liveBefore = fs.readFileSync(t.credentialsPath, 'utf8');
+    for (let i = 0; i < 3; i++) await t.acc.syncActiveSlot();
+    assert.strictEqual(fs.readFileSync(t.credentialsPath, 'utf8'), liveBefore, 'jonli fayl tiklanmadi (tegilmadi)');
+    assert.strictEqual(fs.readFileSync(t.slotPath('B'), 'utf8'), slotBefore, 'slot o\'zgarmadi');
+    const warns = t.logs.filter((m) => /DIQQAT: jonli credentials bo'sh tokenga aylandi/.test(m));
+    assert.strictEqual(warns.length, 1, 'ogohlantirish bir marta');
+    assert.ok(!t.logs.some((m) => /rt-|at-/.test(m)), 'logda token yo\'q');
+    assert.strictEqual(t.acc.listAccounts().live, 'invalid');
+    assert.ok(!JSON.stringify(t.acc.listAccounts()).includes('rt-'));
+  } finally { t.cleanup(); }
+});

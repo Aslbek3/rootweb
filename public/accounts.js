@@ -129,6 +129,18 @@ function renderSlot(slot, data, active) {
 // Almashtirishda band bo'lgan sessiyalar eski hisobda ishini tugatadi,
 // so'ng server ularni yopadi — son 0 bo'lguncha vaqti-vaqti bilan tekshiriladi.
 const pendingEl = document.getElementById('pendingSessions');
+const liveWarnEl = document.getElementById('liveWarn');
+
+// Jonli credentials bo'sh tokenga aylangan (token poygasi). Server uni
+// avtomatik TIKLAMAYDI — eski nusxaning refresh tokeni bekor bo'lgan bo'lishi
+// mumkin. Foydalanuvchi faol hisobni qayta ulashi yoki boshqasiga o'tishi kerak.
+function renderLiveWarning(data) {
+  const bad = data && data.live === 'invalid';
+  liveWarnEl.textContent = bad
+    ? `⚠️ Jonli Claude tokeni bo'shab qoldi (faol hisob: ${data.active}). Avtomatik tiklanmaydi — faol hisobni "Qayta ulash" bilan ulang yoki boshqa hisobga o'ting. Shu paytgacha suhbatlar ishlamaydi.`
+    : '';
+  liveWarnEl.classList.toggle('hidden', !bad);
+}
 const PENDING_POLL_MS = 15 * 1000;
 let pendingTimer = null;
 
@@ -148,6 +160,7 @@ async function loadAccounts() {
     renderSlot('A', data.slots.A, data.active === 'A');
     renderSlot('B', data.slots.B, data.active === 'B');
     renderPendingSessions(data.pendingSessions);
+    renderLiveWarning(data);
     renderUsage();
   } catch {
     infoA.textContent = infoB.textContent = "Yuklab bo'lmadi";
@@ -398,6 +411,12 @@ function renderSlotUsage(slot) {
   if (u.fiveHour || u.weekly) {
     box.appendChild(barRow('5 soatlik', u.fiveHour));
     box.appendChild(barRow('Haftalik', u.weekly));
+  } else if (u.message) {
+    // Masalan, faol hisob: limit faqat sessiyadan olinadi (token poygasidan saqlanish).
+    const note = document.createElement('div');
+    note.className = 'usage-note';
+    note.textContent = u.message;
+    box.appendChild(note);
   }
 }
 
