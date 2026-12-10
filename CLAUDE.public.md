@@ -113,6 +113,24 @@ Test: `npm test` (unit) va `npm run test:e2e` (brauzer, soxta SDK bilan). Ikkala
 - `npm install` Node 20+ bilan bajarilishi kerak. nvm ishlatilsa, `PATH`da nvm'ning `bin` papkasi birinchi tursin — aks holda shebang orqali eski tizim node ishlatilib, "Cannot find module 'node:path'" xatosi chiqadi.
 - Hisoblar (A/B): `claude auth login` (eski `claude login` emas) bir vaqtda bitta hisobga ulanadi; hisoblar sahifasi har bir hisobni `server/data/accounts/` da saqlab, almashtirishda jonli `~/.claude/.credentials.json` ni shu nusxaga almashtiradi.
 
+## claudeuz (ikkinchi sayt) shu repo'dan ishlaydi
+
+`https://claudeuz.duckdns.org` — shu kodning `INSTANCE_MODE=sandbox` o'rnatmasi. U `/root/vps/claudeweb/app/`
+da (shu repo'ning klon'i, egasi `claudeweb`, alohida PM2 daemoni, port 3210). Eski `Aslbek3/claudeweb` repo'si
+arxivlangan — kod faqat shu yerda.
+
+**claudeuz'ni yangilash** (shu repo main'iga PR birlashtirilgach):
+```bash
+sudo -u claudeweb -H bash -lc 'cd /root/vps/claudeweb/app && git pull && npm22 ci && /usr/local/bin/pm2 restart claude-code-web --update-env'
+```
+
+Farqlar faqat `.env`/`data`da — kodda `INSTANCE_MODE` bo'yicha shartli joylar:
+`server/config.js` (standart ruxsat rejimi), `sessionManager.js` (sandbox'da "avto" Bash faqat denylist bilan),
+`pm2Manager.js` (sandbox faqat o'z PM2 daemoni), `index.js` (favqulodda amallar faqat root).
+Sandbox'ga xos sozlamalar (standart — o'chiq): `PROXIES=/savdo:3212,/kassa:XXXX`, `STATIC_MOUNTS=/prefiks:/abs/yo'l`.
+⚠️ Bu repo'ga qilingan HAR o'zgarish ikkala saytga ham tegishi mumkin: sandbox'ni ham ko'zda tuting
+(`test/e2e/sandbox.e2e.js` shuni tekshiradi). claudeuz'ning `app/`, `.env`, `server/data`siga rootweb'dan tegmang.
+
 ## Qaysi fayl nima qiladi (fayl xaritasi)
 
 Frontend — vanilla JS, bundler yo'q. `public/index.html` oddiy `<script defer>` fayllarni
