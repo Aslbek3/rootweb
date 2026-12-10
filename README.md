@@ -129,6 +129,14 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3210/login.html    # 2
 
 To'xtatish: `Ctrl+C`. Keyingi qadamda uni doimiy ishlaydigan qilamiz.
 
+**Brauzerdan ham sinab ko'rmoqchimisiz?** `HOST=127.0.0.1` bo'lgani uchun VPS IP manzili orqali ochilmaydi. O'z kompyuteringizdan SSH tunnel oching:
+
+```bash
+ssh -L 3210:127.0.0.1:3210 foydalanuvchi@VPS_IP
+```
+
+va brauzerda `http://localhost:3210` ni oching. Bu paytda `.env` dagi `PUBLIC_ORIGIN` ni vaqtincha bo'sh qoldiring (yoki `http://localhost:3210` deb yozing), aks holda chat (WebSocket) `Origin` tekshiruvidan o'tmaydi. HTTPS tayyor bo'lgach uni haqiqiy domen bilan almashtirasiz.
+
 > `APP_PASSWORD` yo'q bo'lsa server shunday xato bilan to'xtaydi: *"APP_PASSWORD ko'rsatilmagan"* — `.env` fayli to'g'ri papkada ekanini tekshiring.
 
 ## 6. Doimiy ishlatish: PM2 (yoki systemd)
