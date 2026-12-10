@@ -12,6 +12,13 @@ for (const key of Object.keys(process.env)) {
     delete process.env[key];
   }
 }
+// Testlar uchun alohida Claude config papkasi (QAT'IY QOIDA: testlar haqiqiy
+// ~/.claude'ga tegmasin). Yuqoridagi tozalash `CLAUDE_CONFIG_DIR`ni ham
+// o'chiradi — shu sabab vaqtinchalik server (`test/e2e/tempServer.js`) uni
+// alohida nom bilan beradi. Production'da bu o'zgaruvchi yo'q.
+if (process.env.ROOTWEB_CLAUDE_CONFIG_DIR) {
+  process.env.CLAUDE_CONFIG_DIR = process.env.ROOTWEB_CLAUDE_CONFIG_DIR;
+}
 
 const express = require('express');
 const http = require('http');
@@ -729,7 +736,9 @@ app.put('/api/file', (req, res) => {
 // Har bir hisobning obuna limiti (`accountUsage.js`). Token/credentials
 // javobga HECH QACHON kirmaydi — faqat foiz, qayta tiklanish vaqti va holat.
 const accountUsage = createAccountUsage({ accounts, getSessionRateLimits: sessionManager.getRateLimitsForSlot });
-// CLI yangilagan faol hisob tokeni slotga muntazam saqlansin (`accounts.js`).
+// Slot fayllari 600, papka 700 (eski 644 fayllar uchun) va CLI yangilagan
+// faol hisob tokeni slotga muntazam saqlansin (`accounts.js`).
+accounts.hardenPermissions();
 accounts.startSyncTimer();
 
 // Sahifa ochilganda/yangilanganda avval faol slot sinxronlanadi — keyingi

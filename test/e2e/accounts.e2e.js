@@ -42,12 +42,16 @@ function usagePhase1() {
   };
 }
 
+const ACTIVE_WAIT = "Faol hisob — limit birinchi xabardan keyin ko'rinadi";
+
 function usagePhase2() {
   const now = Date.now();
   const p = usagePhase1();
   p.checkedAt = now;
   p.serverNow = now;
   p.slots.B = { slot: 'B', ok: false, tokenStatus: 'expired', checkedAt: now, fiveHour: null, weekly: null, message: 'Token eskirgan — hisobni qayta ulang' };
+  // faol hisob: token poygasidan saqlanish — jonli config'da so'rov qilinmadi
+  p.slots.A = { slot: 'A', ok: true, tokenStatus: 'ok', checkedAt: now, fiveHour: null, weekly: null, message: ACTIVE_WAIT };
   return p;
 }
 
@@ -129,11 +133,13 @@ async function main() {
 
       // --- almashtirishda band bo'lgan sessiyalar soni ---
       const realAccounts = await page.evaluate(async () => (await fetch('/api/accounts')).json());
+      check(realAccounts.live === 'missing', `${tag}: /api/accounts jonli holatni qaytaradi (soxta serverda fayl yo'q)`, JSON.stringify(realAccounts.live));
+      check(!(await page.locator('#liveWarn').isVisible()), `${tag}: jonli token ogohlantirishi yashirin`);
       check(realAccounts.pendingSessions === 0, `${tag}: /api/accounts pendingSessions qaytaradi (0)`, JSON.stringify(realAccounts.pendingSessions));
       check(!(await page.locator('#pendingSessions').isVisible()), `${tag}: kutayotgan sessiya yo'q — yozuv yashirin`);
       await page.route('**/api/accounts', async (route) => {
         const resp = await route.fetch();
-        route.fulfill({ json: { ...(await resp.json()), pendingSessions: 2 } });
+        route.fulfill({ json: { ...(await resp.json()), pendingSessions: 2, live: 'invalid' } });
       });
       await page.reload();
       await page.waitForSelector('#usageA .rl-row', { timeout: 10000 });
@@ -141,6 +147,9 @@ async function main() {
       check(await page.locator('#pendingSessions').isVisible()
         && (await page.locator('#pendingSessions').textContent()) === "2 ta sessiya ish tugagach yangi hisobga o'tadi",
         `${tag}: "2 ta sessiya ish tugagach yangi hisobga o'tadi"`, await page.locator('#pendingSessions').textContent());
+      check(await page.locator('#liveWarn').isVisible()
+        && /Jonli Claude tokeni bo'shab qoldi \(faol hisob: A\)\. Avtomatik tiklanmaydi/.test(await page.locator('#liveWarn').textContent()),
+        `${tag}: jonli token bo'shaganda aniq ogohlantirish`, await page.locator('#liveWarn').textContent());
       await page.locator('#hintB').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
       await page.screenshot({ path: `${SHOTS}/${tag}-1-limitlar.png`, fullPage: true });
 
@@ -156,6 +165,10 @@ async function main() {
       const reconnect = page.locator('#usageB .reconnect-big');
       check(await reconnect.isVisible() && (await reconnect.textContent()).trim() === 'Qayta ulash', `${tag}: katta "Qayta ulash" tugmasi`);
       check(!(await page.locator('#hintB').isVisible()), `${tag}: B ishlamasa tavsiya chiqmaydi`);
+      check(await page.locator('#usageA .rl-row').count() === 0
+        && (await page.locator('#usageA .usage-note').textContent()) === ACTIVE_WAIT
+        && /ishlayapti/.test(await page.locator('#usageA .token-status').textContent()),
+        `${tag}: faol hisob — "limit birinchi xabardan keyin ko'rinadi"`);
       await page.screenshot({ path: `${SHOTS}/${tag}-2-eskirgan.png`, fullPage: true });
 
       // --- Qayta ulash: shu slot, yangi tab, kod maydoniga fokus ---

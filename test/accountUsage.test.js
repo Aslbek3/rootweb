@@ -6,7 +6,10 @@ const path = require('path');
 const { createAccounts } = require('../server/accounts');
 const { createAccountUsage, formatUsage, redact } = require('../server/accountUsage');
 
-const creds = (tag) => ({ claudeAiOauth: { accessToken: `at-${tag}`, refreshToken: `rt-${tag}`, expiresAt: 1, scopes: [] } });
+// FAQAT soxta credentials — haqiqiy ~/.claude yoki server/data'ga tegilmaydi.
+const creds = (tag, expiresAt = 1) => ({ claudeAiOauth: { accessToken: `at-${tag}`, refreshToken: `rt-${tag}`, expiresAt, scopes: [] } });
+const T0 = 1_000_000;
+const HOUR = 60 * 60 * 1000;
 const raw = (five, week) => ({
   session: { total_cost_usd: 0 },
   subscription_type: 'pro',
@@ -51,21 +54,24 @@ function setup(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-usage-test-'));
   const tmpRoot = path.join(dir, 'tmp');
   fs.mkdirSync(tmpRoot);
+  const clock = { t: T0 };
+  // Soxta tokenlarning amal qilish muddati (standart: allaqachon o'tgan).
+  const exp = opts.exp ?? 1;
   const accounts = createAccounts({
     credentialsPath: path.join(dir, 'cfg', '.credentials.json'),
     dataDir: path.join(dir, 'data'),
     readStatus: async () => ({ loggedIn: true, email: 'a@example.com' }),
     log: () => {},
+    now: () => clock.t,
   });
-  accounts.writeSlot('A', { credentials: creds('a1'), email: 'a@example.com', savedAt: 1 });
-  accounts.writeSlot('B', { credentials: creds('b1'), email: 'b@example.com', savedAt: 2 });
+  accounts.writeSlot('A', { credentials: creds('a1', exp), email: 'a@example.com', savedAt: 1 });
+  accounts.writeSlot('B', { credentials: creds('b1', exp), email: 'b@example.com', savedAt: 2 });
   fs.writeFileSync(path.join(dir, 'data', 'account.json'), JSON.stringify({ active: 'A' }));
   fs.mkdirSync(path.join(dir, 'cfg'));
-  fs.writeFileSync(path.join(dir, 'cfg', '.credentials.json'), JSON.stringify(creds('a1')));
+  fs.writeFileSync(path.join(dir, 'cfg', '.credentials.json'), JSON.stringify(opts.live || creds('a1', exp)));
   const calls = [];
   let inFlight = 0;
   let maxInFlight = 0;
-  const clock = { t: 1_000_000 };
   const usage = createAccountUsage({
     accounts,
     tmpRoot,
@@ -129,7 +135,8 @@ test('kesh: hisob almashtirilsa eski natija berilmaydi', async () => {
 });
 
 test('ikki hisob parallel tekshiriladi', async () => {
-  const t = setup({ getSessionRateLimits: async () => null });
+  // faol token hali 1 soat yaroqli — jonli config'da so'rov ruxsat
+  const t = setup({ getSessionRateLimits: async () => null, exp: T0 + HOUR });
   try {
     await t.usage.getUsage();
     assert.strictEqual(t.calls.length, 2);
@@ -171,5 +178,73 @@ test("so'rov xatosi -> tokenStatus 'error', xabar tokensiz", async () => {
     const r = await t.usage.getUsage();
     assert.strictEqual(r.slots.B.tokenStatus, 'error');
     assert.ok(!r.slots.B.message.includes('secretTOKEN'));
+  } finally { t.cleanup(); }
+});
+
+const activeCalls = (t) => t.calls.filter((c) => !c.configDir);
+
+test("faol token muddati o'tgan bo'lsa (sessiya yo'q) jonli config'da so'rov YUBORILMAYDI", async () => {
+  const t = setup({ getSessionRateLimits: async () => null }); // exp = 1 (o'tib ketgan)
+  try {
+    const r = await t.usage.getUsage();
+    assert.strictEqual(activeCalls(t).length, 0, "faol hisob uchun runQuery chaqirilmadi");
+    assert.strictEqual(t.calls.length, 1, 'nofaol B o\'z nusxasida tekshirildi');
+    assert.deepStrictEqual(
+      { tokenStatus: r.slots.A.tokenStatus, fiveHour: r.slots.A.fiveHour, weekly: r.slots.A.weekly, message: r.slots.A.message },
+      { tokenStatus: 'ok', fiveHour: null, weekly: null, message: "Faol hisob — limit birinchi xabardan keyin ko'rinadi" },
+    );
+  } finally { t.cleanup(); }
+});
+
+test("faol tokenga 5 daqiqadan kam qolgan bo'lsa ham so'rov yo'q; ko'p qolganda bor", async () => {
+  const t = setup({ getSessionRateLimits: async () => null, exp: T0 + 4 * 60 * 1000 });
+  try {
+    await t.usage.getUsage();
+    assert.strictEqual(activeCalls(t).length, 0);
+  } finally { t.cleanup(); }
+  const t2 = setup({ getSessionRateLimits: async () => null, exp: T0 + 6 * 60 * 1000 });
+  try {
+    const r = await t2.usage.getUsage();
+    assert.strictEqual(activeCalls(t2).length, 1);
+    assert.strictEqual(r.slots.A.fiveHour.percent, 55);
+  } finally { t2.cleanup(); }
+});
+
+test("jonli sessiya bo'lsa token muddatidan qat'i nazar limit sessiyadan olinadi", async () => {
+  const t = setup(); // sessiya A uchun limit beradi, token muddati o'tgan
+  try {
+    const r = await t.usage.getUsage();
+    assert.strictEqual(activeCalls(t).length, 0);
+    assert.strictEqual(r.slots.A.fiveHour.percent, 10);
+  } finally { t.cleanup(); }
+});
+
+test("switchTo'dan keyin 30s faol hisob uchun so'rov yo'q, keyin bor", async () => {
+  const t = setup({ getSessionRateLimits: async () => null, exp: T0 + HOUR });
+  try {
+    await t.accounts.switchTo('A');
+    await t.usage.getUsage({ force: true });
+    assert.strictEqual(activeCalls(t).length, 0, "almashtirishdan darhol keyin so'rov yo'q");
+    t.clock.t += 29 * 1000;
+    const r = await t.usage.getUsage({ force: true });
+    assert.strictEqual(activeCalls(t).length, 0, "29s — hali oyna ichida");
+    assert.strictEqual(r.slots.A.message, "Faol hisob — limit birinchi xabardan keyin ko'rinadi");
+    t.clock.t += 2 * 1000;
+    await t.usage.getUsage({ force: true });
+    assert.strictEqual(activeCalls(t).length, 1, "31s — vaqtinchalik so'rov ruxsat");
+  } finally { t.cleanup(); }
+});
+
+test("jonli fayl bo'sh tokenga aylangan bo'lsa: so'rov yo'q, 'expired' va aniq xabar", async () => {
+  const t = setup({
+    getSessionRateLimits: async () => null,
+    exp: T0 + HOUR,
+    live: { claudeAiOauth: { accessToken: '', refreshToken: '', expiresAt: 0 } },
+  });
+  try {
+    const r = await t.usage.getUsage();
+    assert.strictEqual(activeCalls(t).length, 0);
+    assert.strictEqual(r.slots.A.tokenStatus, 'expired');
+    assert.match(r.slots.A.message, /Jonli token bo'shab qoldi/);
   } finally { t.cleanup(); }
 });

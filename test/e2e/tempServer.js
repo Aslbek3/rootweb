@@ -6,7 +6,9 @@
 // sinash uchun shu yo'l kerak.
 //
 //   const srv = await startTempServer({ port, name, projects: [{ id, label, history?, files? }], env?, seed? });
-//   env  — qo'shimcha muhit (masalan CLAUDE_CONFIG_DIR: haqiqiy hisobdan ajratish);
+//   env  — qo'shimcha muhit (masalan CLAUDE_CONFIG_DIR: haqiqiy hisobdan ajratish —
+//          server CLAUDE_* ni tozalaydi, shuning uchun u ROOTWEB_CLAUDE_CONFIG_DIR
+//          nomi bilan uzatiladi, `server/index.js` uni qayta o'rnatadi);
 //   seed — ({ dir, dataDir }) => server/data ga qo'shimcha fayllar yozish.
 //   srv.base, srv.pw, srv.paths[id]; oxirida: await srv.stop();
 const fs = require('fs');
@@ -56,6 +58,7 @@ async function startTempServer({ port, name, projects, env: extraEnv, seed }) {
       SESSION_SECRET: crypto.randomBytes(16).toString('hex'),
       PROJECT_DIR: paths[projects[0].id],
       ...(extraEnv || {}),
+      ...(extraEnv && extraEnv.CLAUDE_CONFIG_DIR ? { ROOTWEB_CLAUDE_CONFIG_DIR: extraEnv.CLAUDE_CONFIG_DIR } : {}),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

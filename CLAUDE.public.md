@@ -4,6 +4,17 @@
 
 Telefon/brauzer uchun Claude Code veb-interfeysi. Express + WebSocket server, `@anthropic-ai/claude-agent-sdk` orqali ishlaydi. Bu `/root/vps/claudeweb/`dan nusxa olingan **ikkinchi instansiya** — u yerdagidan farqli, bu **to'liq root huquqi bilan, izolyatsiyasiz** ishlaydi (shaxsiy, butun VPS'ni boshqarish uchun vosita).
 
+## ⛔ QAT'IY QOIDA: testlar haqiqiy hisoblarga tegmaydi
+
+**Testlar, sinov skriptlari va tekshiruvlar HECH QACHON haqiqiy `~/.claude/.credentials.json`, `server/data/accounts/*.json` yoki jonli config bilan ishlamasin. Faqat soxta credentials va `/tmp`'dagi alohida `CLAUDE_CONFIG_DIR`. Haqiqiy hisob bilan sinash kerak bo'lsa — avval foydalanuvchidan so'ra.**
+
+Bu qoida ikki haqiqiy hodisadan keyin qo'yildi (2026-12-10):
+
+- **A.json ustidan yozildi.** `CLAUDE_CONFIG_DIR`ni sinash uchun qo'lda yozilgan skript A slotining credentials'ini vaqtinchalik papkaga ko'chirdi. CLI eskirgan tokenni yangilay olmay faylni bo'sh tokenlar bilan qayta yozdi, skript esa shu bo'sh faylni A.json'ga qaytarib saqladi — ishlaydigan nusxa yo'qoldi, backup'dan tiklandi.
+- **B tokeni yo'qoldi.** Muddati o'tgan B hisobiga o'tilgan soniyada jonli config bilan ishga tushirilgan sinov skripti va sahifaning limit tekshiruvi bitta refresh token bilan bir vaqtda tokenni yangilashga urindi. Yutqazgan CLI jarayoni jonli faylni bo'shatdi, yutganining yangi tokeni hech qayerga saqlanmadi: sayt va terminal `claude` 401 berdi, B'ni qayta ulash kerak bo'ldi.
+
+Amalda: unit testlar `createAccounts({ credentialsPath, dataDir })`ga `/tmp` yo'llarini beradi; `test/sessionPendingEvict.test.js` `server/`ni `/tmp`ga ko'chirib soxta SDK bilan ishlaydi; e2e testlar `tempServer` + soxta slotlar + `/tmp`dagi `CLAUDE_CONFIG_DIR` bilan ishlaydi. Yangi test yoki skript yozishda ham shunday qil.
+
 ## Manzil va kirish
 
 - **URL:** [REDACTED — maxfiy, public repo'da ko'rsatilmaydi]

@@ -35,6 +35,11 @@ const { isValidCredentials } = require('./accounts');
 const CACHE_TTL_MS = 60 * 1000;
 const PROBE_TIMEOUT_MS = 20 * 1000;
 const SESSION_TIMEOUT_MS = 8 * 1000;
+// Faol hisob: access token kamida shuncha yaroqli bo'lmasa jonli config'da
+// so'rov ochilmaydi (CLI refresh qilib, sessiyalar bilan poygaga kirmasin).
+const ACTIVE_MIN_TOKEN_LIFE_MS = 5 * 60 * 1000;
+// Almashtirishdan keyin shuncha vaqt faol hisob uchun so'rov yo'q.
+const SWITCH_GRACE_MS = 30 * 1000;
 
 function withTimeout(promise, ms, label) {
   let timer;
@@ -90,6 +95,25 @@ function formatUsage(slot, raw, { now = Date.now(), credsCleared = false } = {})
   return result;
 }
 
+// Faol hisob uchun jonli config'da so'rov QILINMAGANDA (token poygasidan
+// saqlanish) — token ishlayapti deb hisoblanadi, limit esa sessiyadan keladi.
+const ACTIVE_WAIT_MESSAGE = "Faol hisob — limit birinchi xabardan keyin ko'rinadi";
+function activeWaitResult(slot, now) {
+  return { slot, checkedAt: now, ok: true, tokenStatus: 'ok', fiveHour: null, weekly: null, message: ACTIVE_WAIT_MESSAGE };
+}
+
+function liveInvalidResult(slot, now) {
+  return {
+    slot,
+    checkedAt: now,
+    ok: false,
+    tokenStatus: 'expired',
+    fiveHour: null,
+    weekly: null,
+    message: "Jonli token bo'shab qoldi — hisobni qayta ulang (avtomatik tiklanmaydi)",
+  };
+}
+
 function errorResult(slot, err, now, credsCleared) {
   if (credsCleared) return formatUsage(slot, null, { now, credsCleared: true });
   return {
@@ -143,6 +167,8 @@ function createAccountUsage(opts) {
     ttlMs = CACHE_TTL_MS,
     timeoutMs = PROBE_TIMEOUT_MS,
     tmpRoot = os.tmpdir(),
+    minTokenLifeMs = ACTIVE_MIN_TOKEN_LIFE_MS,
+    switchGraceMs = SWITCH_GRACE_MS,
   } = opts;
 
   // Nofaol hisob: vaqtinchalik config papkasi bilan.
@@ -188,12 +214,29 @@ function createAccountUsage(opts) {
   }
 
   // Faol hisob: jonli sessiya -> bo'lmasa jonli config bilan vaqtinchalik so'rov.
+  // ⚠️ TOKEN POYGASI (2026-12-10 hodisasi): muddati o'tgan access token bilan
+  // jonli config'da vaqtinchalik so'rov ochilsa, CLI tokenni YANGILAYDI —
+  // xuddi shu paytda sessiya (yoki terminal `claude`) ham yangilasa, bitta
+  // refresh token bilan ikki jarayon poygaga kiradi: yutqazgani jonli faylni
+  // bo'sh tokenlar bilan qayta yozadi, yutgan jarayonning yangi tokeni esa
+  // yo'qoladi. Shuning uchun faol hisob limiti:
+  //   1) faqat jonli sessiyadan olinadi;
+  //   2) sessiya yo'q bo'lsa — vaqtinchalik so'rov FAQAT access token kamida
+  //      ACTIVE_MIN_TOKEN_LIFE_MS yaroqli bo'lsa (refresh kerak bo'lmaydi) va
+  //      almashtirishdan keyin SWITCH_GRACE_MS o'tgan bo'lsa;
+  //   3) aks holda so'rov yo'q — refresh'ni faqat haqiqiy sessiya qiladi.
   async function checkActive(slot) {
     let raw = null;
     try {
       raw = await withTimeout(Promise.resolve(getSessionRateLimits(slot)), SESSION_TIMEOUT_MS, 'sessiya');
     } catch { raw = null; }
     if (hasLimits(raw)) return formatUsage(slot, raw, { now: now() });
+    const live = accounts.readLive();
+    if (live && !isValidCredentials(live)) return liveInvalidResult(slot, now());
+    const expiresAt = Number(live && live.claudeAiOauth && live.claudeAiOauth.expiresAt) || 0;
+    if (expiresAt - now() < minTokenLifeMs) return activeWaitResult(slot, now());
+    const lastSwitchAt = typeof accounts.getLastSwitchAt === 'function' ? accounts.getLastSwitchAt() : 0;
+    if (now() - lastSwitchAt < switchGraceMs) return activeWaitResult(slot, now());
     return accounts.hold(async () => {
       let error = null;
       try {
@@ -257,4 +300,4 @@ function createAccountUsage(opts) {
   return { getUsage, invalidate };
 }
 
-module.exports = { createAccountUsage, formatUsage, windowOf, redact, defaultRunUsageQuery, CACHE_TTL_MS };
+module.exports = { createAccountUsage, formatUsage, windowOf, redact, defaultRunUsageQuery, CACHE_TTL_MS, ACTIVE_MIN_TOKEN_LIFE_MS, SWITCH_GRACE_MS };
