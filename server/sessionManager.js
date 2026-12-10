@@ -7,6 +7,7 @@ const { writeJsonAtomic, readJson } = require('./atomicFile');
 const config = require('./config');
 const telegramTool = require('./telegramTool');
 const { buildCommandList } = require('./slashCommands');
+const { createPendingEvict } = require('./pendingEvict');
 
 // Tool calls that are read-only / low-risk are auto-approved so a phone
 // session isn't interrupted by a permission prompt on every file read.
@@ -240,6 +241,10 @@ function createSession(projectId, cwd, description, botName) {
   const messageQueue = [];
   let resolveNext = null;
   let busy = false;
+  // Yuborilgan, lekin hali `result` kelmagan navbatlar soni. `busy` birinchi
+  // natijada false bo'ladi, holbuki SDK keyingi (navbatdagi) xabarni allaqachon
+  // olgan bo'lishi mumkin — "navbat tugadi"ni shu hisoblagich aniqlaydi.
+  let turnsInFlight = 0;
   let watchdogTimer = null;
   let watchdogFired = false;
   // Sessiya o'ldimi: SDK oqimi tugagan/xato bergan, watchdog ishlagan yoki
@@ -575,6 +580,7 @@ function createSession(projectId, cwd, description, botName) {
       }
       case 'result':
         busy = false;
+        turnsInFlight = Math.max(0, turnsInFlight - 1);
         disarmWatchdog();
         // Har bir navbat uchun token hisobini audit-logga yozamiz.
         //
@@ -603,6 +609,9 @@ function createSession(projectId, cwd, description, botName) {
           isError: !!message.is_error,
           message: message.is_error ? (message.errors || []).join('; ') : undefined,
         });
+        // Hisob almashtirilganda band bo'lgan sessiya — navbat tugagach yopiladi
+        // (`pendingEvict.js`). setImmediate: natija klientlarga yetib borsin.
+        if (pendingEvict.has(projectId)) setImmediate(() => pendingEvict.onIdle(projectId));
         break;
       default:
         break;
@@ -692,6 +701,7 @@ function createSession(projectId, cwd, description, botName) {
       // faqat ulanishda chaqiriladi, suhbat davomida emas.
       touchSession(projectId);
       busy = true;
+      turnsInFlight += 1;
       armWatchdog();
       // Only base64 image bytes go into the live SDK message — history just
       // remembers how many there were, so replay on reconnect stays cheap
@@ -793,6 +803,12 @@ function createSession(projectId, cwd, description, botName) {
     status() {
       return { busy, pending: pendingPermissions.size + pendingQuestions.size };
     },
+    // Navbat to'liq tugadimi: band emas, ruxsat/savol kutmaydi, SDK hali
+    // olmagan xabar ham, javobi kelmagan navbat ham yo'q.
+    isIdle() {
+      return !busy && pendingPermissions.size === 0 && pendingQuestions.size === 0
+        && messageQueue.length === 0 && turnsInFlight === 0;
+    },
     // Boshqa sessiyaning init'idan yangi skill nomlari bilinganda.
     refreshCommands() {
       if (!initCommands && commandInfo) rebuildCommands();
@@ -854,6 +870,7 @@ function evictSession(projectId, reason) {
   session.close();
   sessions.delete(projectId);
   lastUsedAt.delete(projectId);
+  pendingEvict.forget(projectId);
   auditLog.log('session_evicted', { projectId, reason });
   return true;
 }
@@ -891,16 +908,23 @@ if (idleSweep.unref) idleSweep.unref();
 // yopamiz, keyingi `getOrCreateSession()` yangi (hozir jonli faylda turgan)
 // hisob bilan toza sessiya ochadi. Band (ish bajarayotgan) sessiyalar
 // `evictSession` ichidagi qoida bo'yicha o'tkazib yuboriladi — ular hali
-// eski hisobda davom etadi, chaqiruvchi (`index.js`) `skipped` sonini
-// foydalanuvchiga ko'rsatadi.
+// eski hisobda davom etadi, lekin "pendingEvict" belgisini oladi va navbati
+// tugashi bilan yopiladi (`pendingEvict.js`). Chaqiruvchi (`index.js`)
+// `skipped` sonini foydalanuvchiga ko'rsatadi.
+const pendingEvict = createPendingEvict({
+  get: (id) => sessions.get(id),
+  isIdle: (session) => session.isIdle(),
+  evict: (id, reason) => evictSession(id, reason),
+  log: (m) => console.log(m),
+});
+
 function evictAllSessions(reason) {
-  let evicted = 0;
-  let skipped = 0;
-  for (const id of [...sessions.keys()]) {
-    if (evictSession(id, reason)) evicted += 1;
-    else skipped += 1;
-  }
-  return { evicted, skipped };
+  return pendingEvict.evictAll([...sessions.keys()], reason);
+}
+
+// Hisob almashtirilgandan keyin hali eski hisobda ishlayotgan sessiyalar soni.
+function pendingEvictCount() {
+  return pendingEvict.count();
 }
 
 function getOrCreateSession(projectId, cwd, description, botName) {
@@ -963,4 +987,4 @@ function getStatus(projectId) {
 
 // `extractToolOutput`/`clampOutput` test uchun ham eksport qilinadi
 // (`test/toolOutput.test.js`) — ular tool natijasi ko'rsatilishining asosi.
-module.exports = { getOrCreateSession, getStatus, resetSession, evictAllSessions, extractToolOutput, clampOutput, getRateLimitsForSlot };
+module.exports = { getOrCreateSession, getStatus, resetSession, evictAllSessions, pendingEvictCount, extractToolOutput, clampOutput, getRateLimitsForSlot };

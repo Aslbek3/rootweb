@@ -126,6 +126,22 @@ async function main() {
       check(await page.locator('#hintB').isVisible() && /Faol hisob limiti tugayapti/.test(await page.locator('#hintB').textContent()), `${tag}: "Faol hisob limiti tugayapti" B kartochkasida`);
       check(/recommend/.test(await cls('#actionsB .auth-btn')), `${tag}: B ning "Shu hisobga o'tish" tugmasi ajratilgan`);
       check(!(await page.locator('#hintA').isVisible()), `${tag}: faol kartochkada tavsiya yo'q`);
+
+      // --- almashtirishda band bo'lgan sessiyalar soni ---
+      const realAccounts = await page.evaluate(async () => (await fetch('/api/accounts')).json());
+      check(realAccounts.pendingSessions === 0, `${tag}: /api/accounts pendingSessions qaytaradi (0)`, JSON.stringify(realAccounts.pendingSessions));
+      check(!(await page.locator('#pendingSessions').isVisible()), `${tag}: kutayotgan sessiya yo'q — yozuv yashirin`);
+      await page.route('**/api/accounts', async (route) => {
+        const resp = await route.fetch();
+        route.fulfill({ json: { ...(await resp.json()), pendingSessions: 2 } });
+      });
+      await page.reload();
+      await page.waitForSelector('#usageA .rl-row', { timeout: 10000 });
+      await page.locator('#pendingSessions').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+      check(await page.locator('#pendingSessions').isVisible()
+        && (await page.locator('#pendingSessions').textContent()) === "2 ta sessiya ish tugagach yangi hisobga o'tadi",
+        `${tag}: "2 ta sessiya ish tugagach yangi hisobga o'tadi"`, await page.locator('#pendingSessions').textContent());
+      await page.locator('#hintB').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
       await page.screenshot({ path: `${SHOTS}/${tag}-1-limitlar.png`, fullPage: true });
 
       // --- Yangilash: aylanadi, keshni chetlaydi; B eskirgan bo'ladi ---

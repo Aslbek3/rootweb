@@ -222,6 +222,12 @@ function createAccounts(opts = {}) {
       } catch (err) {
         throw new Error(`Login tugadi, lekin credentials fayli o'qilmadi: ${err.message}`);
       }
+      // CLI ba'zan faylni bo'sh tokenlar bilan qayta yozadi (masalan,
+      // refresh muvaffaqiyatsiz bo'lganda). Bunday faylni slotga saqlash
+      // ishlaydigan nusxani o'chirib yuboradi — shuning uchun rad etamiz.
+      if (!isValidCredentials(credentials)) {
+        throw new Error("Login tugadi, lekin token bo'sh — qayta urinib ko'ring");
+      }
       const status = await readStatus();
       const record = {
         credentials,

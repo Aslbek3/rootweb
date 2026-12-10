@@ -136,3 +136,32 @@ test("listAccounts tashqariga token chiqarmaydi", () => {
     assert.match(out, /a@example.com/);
   } finally { t.cleanup(); }
 });
+
+test("snapshotAfterLogin: bo'sh tokenli faylni slotga YOZMAYDI va xato qaytaradi", async () => {
+  const t = setup({ active: 'A' });
+  try {
+    const slotBefore = fs.readFileSync(t.slotPath('B'), 'utf8');
+    const flagBefore = t.acc.getActive();
+    t.writeLive(emptyCreds());
+    await assert.rejects(t.acc.snapshotAfterLogin('B'), /Login tugadi, lekin token bo'sh — qayta urinib ko'ring/);
+    assert.strictEqual(fs.readFileSync(t.slotPath('B'), 'utf8'), slotBefore, 'slot o\'zgarmasligi kerak');
+    assert.strictEqual(t.acc.getActive(), flagBefore, 'faol belgi o\'zgarmasligi kerak');
+    // tokeni bor, lekin refreshToken yo'q — ham rad etiladi
+    t.writeLive({ claudeAiOauth: { accessToken: 'at-x' } });
+    await assert.rejects(t.acc.snapshotAfterLogin('B'), /token bo'sh/);
+    assert.strictEqual(fs.readFileSync(t.slotPath('B'), 'utf8'), slotBefore);
+  } finally { t.cleanup(); }
+});
+
+test('snapshotAfterLogin: yaroqli login slotga 600 bilan saqlanadi va faol bo\'ladi', async () => {
+  const t = setup({ active: 'A' });
+  try {
+    t.status.email = 'b2@example.com';
+    t.writeLive(creds('b2'));
+    const info = await t.acc.snapshotAfterLogin('B');
+    assert.strictEqual(info.email, 'b2@example.com');
+    assert.strictEqual(t.acc.readSlot('B').credentials.claudeAiOauth.refreshToken, 'rt-b2');
+    assert.strictEqual(t.acc.getActive(), 'B');
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(t.slotPath('B')).mode & 0o777, 0o600);
+  } finally { t.cleanup(); }
+});

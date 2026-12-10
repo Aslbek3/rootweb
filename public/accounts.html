@@ -60,7 +60,8 @@
   .acct-hint { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-wash); border: 1px solid var(--accent-glow); color: var(--accent-bright); font-size: 13px; font-weight: 600; }
   .auth-btn.recommend { box-shadow: 0 0 0 3px var(--accent-glow); animation: pulse 1.6s ease-in-out 3; }
   .acct-reconnect { font-size: 12px; color: var(--text-dim); text-decoration: underline; cursor: pointer; background: none; border: none; padding: 0; margin-top: 6px; display: inline-block; }
-  .acct-hint.hidden, .acct-reconnect.hidden { display: none; }
+  .sess-pending { margin: 0 0 14px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px dashed var(--border); color: var(--text-dim); font-size: 13px; }
+  .acct-hint.hidden, .acct-reconnect.hidden, .sess-pending.hidden { display: none; }
 </style>
 </head>
 <body>
@@ -76,6 +77,7 @@
         <span>Yangilash</span>
       </button>
     </div>
+    <div class="sess-pending hidden" id="pendingSessions" role="status"></div>
 
     <div class="auth-card">
       <h2>Hisob A</h2>

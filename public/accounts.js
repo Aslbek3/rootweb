@@ -126,6 +126,20 @@ function renderSlot(slot, data, active) {
   }
 }
 
+// Almashtirishda band bo'lgan sessiyalar eski hisobda ishini tugatadi,
+// so'ng server ularni yopadi — son 0 bo'lguncha vaqti-vaqti bilan tekshiriladi.
+const pendingEl = document.getElementById('pendingSessions');
+const PENDING_POLL_MS = 15 * 1000;
+let pendingTimer = null;
+
+function renderPendingSessions(n) {
+  const count = Number(n) || 0;
+  pendingEl.textContent = count ? `${count} ta sessiya ish tugagach yangi hisobga o'tadi` : '';
+  pendingEl.classList.toggle('hidden', !count);
+  clearTimeout(pendingTimer);
+  pendingTimer = count ? setTimeout(loadAccounts, PENDING_POLL_MS) : null;
+}
+
 async function loadAccounts() {
   try {
     const res = await fetch('/api/accounts');
@@ -133,6 +147,7 @@ async function loadAccounts() {
     accountsData = data;
     renderSlot('A', data.slots.A, data.active === 'A');
     renderSlot('B', data.slots.B, data.active === 'B');
+    renderPendingSessions(data.pendingSessions);
     renderUsage();
   } catch {
     infoA.textContent = infoB.textContent = "Yuklab bo'lmadi";
@@ -151,7 +166,7 @@ async function switchAccount(slot) {
     const data = await res.json();
     if (!res.ok) { window.alert(data.error || 'Xatolik'); return; }
     let msg = `Hisob ${slot}ga o'tildi (${data.email || ''}).`;
-    if (data.skipped) msg += ` ${data.skipped} ta band suhbat eski hisobda davom etmoqda — tugagach/chatni tozalagach yangilanadi.`;
+    if (data.skipped) msg += ` ${data.skipped} ta sessiya ish tugagach yangi hisobga o'tadi.`;
     window.alert(msg);
     loadAccounts();
     loadUsage(false);

@@ -736,7 +736,8 @@ accounts.startSyncTimer();
 // almashtirishda yangilangan token yo'qolmasin.
 app.get('/api/accounts', async (req, res) => {
   try { await accounts.syncActiveSlot(); } catch { /* ogohlantirish accounts.js'da */ }
-  res.json(accounts.listAccounts());
+  // Almashtirishda band bo'lib, hali eski hisobda ishlayotgan sessiyalar.
+  res.json({ ...accounts.listAccounts(), pendingSessions: sessionManager.pendingEvictCount() });
 });
 
 // Keshdan (60s). Ikki hisob parallel tekshiriladi.
@@ -757,11 +758,13 @@ app.post('/api/accounts/usage/refresh', async (req, res) => {
   }
 });
 
-app.post('/api/accounts/start', (req, res) => {
+// `authManager.start` login jarayonini ochishdan OLDIN faol hisobning jonli
+// tokenini slotga sinxronlaydi (login jonli faylni ustidan yozadi).
+app.post('/api/accounts/start', async (req, res) => {
   const { slot } = req.body || {};
   if (slot !== 'A' && slot !== 'B') return res.status(400).json({ error: "slot 'A' yoki 'B' bo'lishi kerak" });
   try {
-    res.json(authManager.start(slot));
+    res.json(await authManager.start(slot));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
