@@ -1,33 +1,29 @@
 // UI (Playwright, telefon o'lchami): ✓/✓✓, nusxa tugmasi, offline 🕓, F5 tiklanishi.
 //
-// JONLI serverda ishlaydi (npm test emas): pm2 dagi rootweb, haqiqiy login va
-// Claude'ga qisqa "ok" xabari. Vaqtinchalik test loyihasi yaratiladi va
-// oxirida o'chiriladi — boshqa chatlarga tegmaydi.
+// /tmp'dagi VAQTINCHALIK serverda, SOXTA Claude SDK bilan (tempServer.js) —
+// haqiqiy hisob, jonli credentials va ishlab turgan saytga tegmaydi.
 // Ishga tushirish (VPS'da):  npm run test:e2e
 //   PLAYWRIGHT_CORE — playwright-core papkasi (rootweb dependency emas),
 //                     masalan /root/.npm/_npx/<hash>/node_modules/playwright-core
 const fs = require('fs');
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
-const env = Object.fromEntries(fs.readFileSync(require('path').join(__dirname, '..', '..', '.env'), 'utf8').split('\n')
-  .filter((l) => l.includes('=') && !l.trim().startsWith('#'))
-  .map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')]; }));
-const API = 'http://127.0.0.1:3211';
-const SITE = env.PUBLIC_ORIGIN || 'https://rootweb.duckdns.org';
-const PASSWORD = (env.APP_PASSWORD || '').split(',')[0].trim();
-const TEST_DIR = '/tmp/rootweb-ui-test';
+const { startTempServer } = require('./tempServer');
+
+let SITE = '';
+let PASSWORD = '';
+let TEST_DIR = '';
 const SHOTS = '/tmp/rootweb-ui-shots';
 let fails = 0;
 const check = (ok, name, extra) => { console.log(ok ? 'PASS' : 'FAIL', name, extra || ''); if (!ok) fails += 1; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
-  fs.mkdirSync(TEST_DIR, { recursive: true });
   fs.rmSync(SHOTS, { recursive: true, force: true });
   fs.mkdirSync(SHOTS, { recursive: true });
-  const lr = await fetch(`${API}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) });
-  const cookie = (lr.headers.get('set-cookie') || '').split(';')[0];
-  const pr = await (await fetch(`${API}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ path: TEST_DIR, label: 'ui-test (vaqtinchalik)' }) })).json();
-  const pid = pr.project.id;
+  const srv = await startTempServer({ port: 3292, name: 'ui', projects: [{ id: 'p-ui', label: 'ui-test' }] });
+  SITE = srv.base;
+  PASSWORD = srv.pw;
+  TEST_DIR = srv.paths['p-ui'];
 
   const browser = await chromium.launch({ headless: true });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
@@ -137,9 +133,8 @@ async function main() {
     await dctx.close();
   } finally {
     await browser.close();
-    const d = await fetch(`${API}/api/projects/${pid}`, { method: 'DELETE', headers: { cookie } });
-    console.log('cleanup: test loyihasi o\'chirildi', d.status);
-    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+    await srv.stop();
+    console.log("cleanup: vaqtinchalik server to'xtatildi va o'chirildi");
   }
   console.log('JS xatolari:', errors.length ? errors : 'yo\'q');
   console.log(fails ? `\n${fails} ta FAIL` : '\nHAMMASI O\'TDI');

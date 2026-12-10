@@ -63,16 +63,15 @@ async function main() {
     port: 3297,
     name: 'accounts',
     projects: [{ id: 'p-x', label: 'x' }],
-    seed: ({ dir, dataDir }) => {
-      cfgDir = path.join(dir, 'claude-config');
-      fs.mkdirSync(cfgDir, { mode: 0o700 });
+    // tempServer CLAUDE_CONFIG_DIR'ni /tmp ichida (jonli /root/.claude emas)
+    // o'zi yaratadi — haqiqiy credentials ko'rinmaydi ham, o'zgarmaydi ham.
+    seed: ({ dataDir, configDir }) => {
+      cfgDir = configDir;
       fs.mkdirSync(path.join(dataDir, 'accounts'), { mode: 0o700 });
       fs.writeFileSync(path.join(dataDir, 'accounts', 'A.json'), JSON.stringify({ credentials: fakeCreds('a'), email: 'alfa@example.com', subscriptionType: 'pro', savedAt: 1 }));
       fs.writeFileSync(path.join(dataDir, 'accounts', 'B.json'), JSON.stringify({ credentials: fakeCreds('b'), email: 'beta@example.com', subscriptionType: 'max', savedAt: 2 }));
       fs.writeFileSync(path.join(dataDir, 'account.json'), JSON.stringify({ active: 'A' }));
     },
-    // Jonli /root/.claude o'rniga — haqiqiy credentials ko'rinmaydi ham, o'zgarmaydi ham.
-    env: { CLAUDE_CONFIG_DIR: '/tmp/rootweb-e2e-accounts/claude-config' },
   });
   const browser = await chromium.launch({ headless: true });
   try {

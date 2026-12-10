@@ -6,46 +6,34 @@
 //   (c) 500 voqeali tarixli loyihaga o'tish 1 soniyadan tez chiziladi
 //       (CPU 4x sekinlashtirilgan — telefonga yaqin).
 //
-// JONLI serverda ishlaydi (npm test emas). (a)/(b) pm2'dagi rootweb'da
-// vaqtinchalik test loyihasi bilan (Claude'ga bitta qisqa so'rov). (c) uchun
-// /tmp'da ALOHIDA vaqtinchalik server nusxasi ko'tariladi (port 3299, o'z
-// test ma'lumotlari bilan — production `server/data` ko'chirilmaydi), chunki
-// tarix faqat server ishga tushganda diskdan o'qiladi va production'ni
-// restart qilish ochiq sessiyalarni uzardi.
+// Hammasi /tmp'dagi VAQTINCHALIK serverlarda, SOXTA Claude SDK bilan
+// (tempServer.js) — haqiqiy hisob, jonli credentials va ishlab turgan saytga
+// tegmaydi. (a)/(b): port 3294, soxta SDK 1..40 javobini bo'laklab oqimlaydi.
+// (c): port 3299, oldindan tayyorlangan 500 voqeali tarix bilan.
 // Ishga tushirish (VPS'da):  npm run test:e2e
 //   PLAYWRIGHT_CORE — playwright-core papkasi (rootweb dependency emas).
 //   SHOTS_DIR       — screenshotlar (standart /tmp/rootweb-tezlik-shots).
 const fs = require('fs');
-const path = require('path');
 const { startTempServer } = require('./tempServer');
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 
-const ROOT = path.join(__dirname, '..', '..');
-const env = Object.fromEntries(fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split('\n')
-  .filter((l) => l.includes('=') && !l.trim().startsWith('#'))
-  .map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')]; }));
-const API = `http://127.0.0.1:${env.PORT || 3211}`;
-const SITE = env.PUBLIC_ORIGIN || 'https://rootweb.duckdns.org';
-const PASSWORD = (env.APP_PASSWORD || '').split(',')[0].trim();
 const SHOTS = process.env.SHOTS_DIR || '/tmp/rootweb-tezlik-shots';
 let fails = 0;
 const check = (ok, name, extra) => { console.log(ok ? 'PASS' : 'FAIL', name, extra || ''); if (!ok) fails += 1; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function login(page, base) {
+async function login(page, base, password) {
   await page.goto(`${base}/login.html`);
-  await page.fill('#password', PASSWORD);
+  await page.fill('#password', password);
   await page.click('#loginForm button[type=submit]');
   await page.waitForURL(`${base}/`, { timeout: 15000 });
 }
 
-// ---------------- (a) + (b): jonli server ----------------
+// ---------------- (a) + (b): vaqtinchalik server, soxta SDK oqimi ----------------
 async function streamingTests(browser) {
-  const TEST_DIR = '/tmp/rootweb-stream-test';
-  fs.mkdirSync(TEST_DIR, { recursive: true });
-  const lr = await fetch(`${API}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) });
-  const cookie = (lr.headers.get('set-cookie') || '').split(';')[0];
-  const pid = (await (await fetch(`${API}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ path: TEST_DIR, label: 'stream-test (vaqtinchalik)' }) })).json()).project.id;
+  const srv = await startTempServer({ port: 3294, name: 'stream', projects: [{ id: 'p-stream', label: 'stream-test' }] });
+  const SITE = srv.base;
+  const TEST_DIR = srv.paths['p-stream'];
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: SITE });
   try {
@@ -61,7 +49,7 @@ async function streamingTests(browser) {
         else if (p.startsWith('{"type":"result"')) resultAt = Date.now() - T0;
       });
     });
-    await login(page, SITE);
+    await login(page, SITE, srv.pw);
     await page.waitForFunction((d) => document.getElementById('cwdLabel').dataset.cwd === d, TEST_DIR, { timeout: 15000 });
 
     await page.fill('#input', "Streaming sinovi. Hech qanday tool ishlatma. 1 dan 40 gacha sonlarni har birini alohida qatorda so'z bilan yoz, masalan: 1 — bir. Boshqa hech narsa yozma.");
@@ -111,9 +99,8 @@ async function streamingTests(browser) {
     await dctx.close();
   } finally {
     await ctx.close();
-    const d = await fetch(`${API}/api/projects/${pid}`, { method: 'DELETE', headers: { cookie } });
-    console.log("  cleanup: test loyihasi o'chirildi", d.status);
-    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+    await srv.stop();
+    console.log("  cleanup: vaqtinchalik server to'xtatildi va o'chirildi");
   }
 }
 

@@ -2263,6 +2263,12 @@
       const res = await fetch('/api/projects');
       const data = await res.json();
       projectsList = data.projects || [];
+      // session_state ro'yxatdan oldin kelgan bo'lsa, faol loyiha o'shanda
+      // topilmagan — endi cwd bo'yicha aniqlanadi (aks holda ajratilmay qolardi).
+      if (!activeProjectId && lastCwd) {
+        const match = projectsList.find((p) => p.path === lastCwd);
+        if (match) activeProjectId = match.id;
+      }
       const signature = JSON.stringify(projectsList.map((p) => [p.id, p.label, p.path, p.busy, p.pending]))
         + `|${activeProjectId}`;
       if (signature !== lastProjectsSignature) {
