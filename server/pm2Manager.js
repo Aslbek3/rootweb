@@ -27,12 +27,20 @@
 // shellsiz ishlaydi, ya'ni buyruq in'ektsiyasi mumkin emas.
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const config = require('./config');
 
 const ROOT_HOME = '/root/.pm2';
 const SRV_DIR = '/srv';
 // /srv ostida bo'lsa ham ko'rsatilmasin desangiz — egasining nomini shu yerga.
 const EXCLUDED_OWNERS = new Set(['claudeweb']);
+
+// sandbox (claudeuz): faqat O'Z PM2 daemon'i — boshqa foydalanuvchilarnikiga
+// ACL baribir yo'l bermaydi. `pm2` to'g'ridan-to'g'ri (runuser'siz) chaqiriladi.
+const SELF_HOME = process.env.PM2_HOME || path.join(os.homedir(), '.pm2');
+const SELF_TARGET = { home: SELF_HOME, owner: 'self' };
+const DEFAULT_TARGET = config.IS_ROOT ? { home: ROOT_HOME, owner: 'root' } : SELF_TARGET;
 
 function ownerOf(home) {
   const uid = fs.statSync(home).uid;
@@ -59,6 +67,7 @@ function daemonAlive(home) {
 
 // Hozir ishlab turgan PM2 muhitlari: [{ home, owner }]
 function discoverHomes() {
+  if (!config.IS_ROOT) return daemonAlive(SELF_HOME) ? [SELF_TARGET] : [];
   const homes = [];
   if (daemonAlive(ROOT_HOME)) homes.push({ home: ROOT_HOME, owner: 'root' });
   let entries = [];
@@ -77,7 +86,7 @@ function discoverHomes() {
 
 // `pm2 <args>` ni berilgan muhitda ishga tushirish uchun buyruq + argumentlar.
 function pm2Command(target, args) {
-  if (target.home === ROOT_HOME) return { cmd: 'pm2', argv: args };
+  if (target.home === ROOT_HOME || target.owner === 'self') return { cmd: 'pm2', argv: args };
   return {
     cmd: 'runuser',
     argv: ['-u', target.owner, '--', 'env', `PM2_HOME=${target.home}`, 'pm2', ...args],
@@ -218,7 +227,7 @@ function streamLogs(name, onData, onEnd) {
   // Sinxron funksiya — muhit oxirgi ro'yxat keshidan olinadi. Kesh bo'sh
   // bo'lsa (server endi ko'tarilgan) avvalgidek root'niki ishlatiladi.
   const cached = nameIndex.get(name);
-  const target = cached ? pickTarget(name, cached) : { home: ROOT_HOME, owner: 'root' };
+  const target = cached ? pickTarget(name, cached) : DEFAULT_TARGET;
   if (activeStreams >= MAX_CONCURRENT_STREAMS) {
     throw new Error("Juda ko'p jonli log oqimi ochiq — birini yoping");
   }

@@ -158,7 +158,7 @@
         </div>`;
       row.querySelector('.bot-name').textContent = p.name;
       // Qaysi PM2 muhitiga tegishli (poster, rasm, tgbots...) — root'niki belgisiz.
-      row.querySelector('.bot-ns').textContent = p.owner && p.owner !== 'root'
+      row.querySelector('.bot-ns').textContent = p.owner && p.owner !== 'root' && p.owner !== 'self'
         ? `(${p.owner})`
         : (p.namespace && p.namespace !== 'default' ? `(${p.namespace})` : '');
       row.querySelector('.bot-restart-btn').addEventListener('click', async () => {

@@ -2,9 +2,22 @@ const crypto = require('crypto');
 const path = require('path');
 const { query } = require('@anthropic-ai/claude-agent-sdk');
 const auditLog = require('./auditLog');
-const { isAutoApprovable } = require('./bashPolicy');
+const { isAutoApprovable, isDangerousBash } = require('./bashPolicy');
 const { writeJsonAtomic, readJson } = require('./atomicFile');
 const config = require('./config');
+
+// "avto" rejimda Bash qanday tekshirilsin — root va sandbox instansiyasi uchun
+// TURLICHA, chunki ta'sir doirasi boshqa:
+//   root (rootweb)      — izolyatsiyasiz, butun VPS'ga yetadi: allowlist VA
+//                         denylist ikkalasi ham rozi bo'lsin (`isAutoApprovable`).
+//   sandbox (claudeuz)  — OS/ACL ta'sirni o'z uy papkasiga qamab qo'ygan, shuning
+//                         uchun faqat denylist (`!isDangerousBash`): oddiy buyruq
+//                         so'ralmaydi, xavfli naqshlar (sudo, rm -rf, pipe-to-shell
+//                         va h.k.) hamon bloklanadi.
+// root'da xatti-harakat o'zgarmagan.
+function isBashAutoApprovable(command) {
+  return config.IS_ROOT ? isAutoApprovable(command) : !isDangerousBash(command);
+}
 const telegramTool = require('./telegramTool');
 const { buildCommandList } = require('./slashCommands');
 const { createPendingEvict } = require('./pendingEvict');
@@ -488,10 +501,10 @@ function createSession(projectId, cwd, description, botName) {
           if (EDIT_TOOLS.has(toolName)) {
             return { behavior: 'allow', updatedInput: input };
           }
-          // `isAutoApprovable` = allowlist VA denylist ikkalasidan ham o'tish
-          // (`bashPolicy.js`ga qara). Mos kelmasa rad etilmaydi — pastdagi
-          // ruxsat kartochkasi chiqariladi.
-          if (toolName === 'Bash' && isAutoApprovable(input && input.command)) {
+          // root: allowlist VA denylist; sandbox: faqat denylist
+          // (`isBashAutoApprovable`ga qara). Mos kelmasa rad etilmaydi —
+          // pastdagi ruxsat kartochkasi chiqariladi.
+          if (toolName === 'Bash' && isBashAutoApprovable(input && input.command)) {
             return { behavior: 'allow', updatedInput: input };
           }
         }

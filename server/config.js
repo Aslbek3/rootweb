@@ -32,6 +32,62 @@ const DEFAULT_PERMISSION_MODE = IS_ROOT ? 'acceptEdits' : 'default';
 const PROXY_PREFIX = process.env.PROXY_PREFIX || '/savdo';
 const PROXY_PORT = Number(process.env.PROXY_PORT) || 0;
 
+// Prefiks: "/" bilan boshlanadi, faqat harf/raqam/-/_ (masalan "/savdo", "/kassa").
+// Asosiy ilovaning o'z yo'llari bilan to'qnashmasin.
+const RESERVED_PREFIXES = ['/api', '/ws', '/vendor', '/icons'];
+function validPrefix(p) {
+  return /^\/[A-Za-z0-9_-]+$/.test(p) && !RESERVED_PREFIXES.includes(p);
+}
+
+// Bir nechta proksi: `PROXIES=/savdo:3212,/kassa:3216`. Eski yagona
+// `PROXY_PORT`/`PROXY_PREFIX` ham ishlayveradi (ro'yxatga qo'shiladi).
+// Standart — bo'sh (rootweb'da o'chiq). Noto'g'ri yozuv e'tiborsiz
+// qoldirilmaydi: server ishga tushmaydi, xato aniq ko'rinsin.
+function parseProxies(raw, legacyPrefix, legacyPort) {
+  const out = [];
+  for (const item of String(raw || '').split(',').map((s) => s.trim()).filter(Boolean)) {
+    const m = item.match(/^(\/[^:]+):(\d{2,5})$/);
+    const port = m ? Number(m[2]) : 0;
+    if (!m || !validPrefix(m[1]) || port < 1 || port > 65535) {
+      throw new Error(`PROXIES noto'g'ri yozuv: "${item}" (kutilgan: /nom:port)`);
+    }
+    out.push({ prefix: m[1], port });
+  }
+  if (legacyPort && !out.some((p) => p.prefix === legacyPrefix)) {
+    if (!validPrefix(legacyPrefix)) throw new Error(`PROXY_PREFIX noto'g'ri: "${legacyPrefix}"`);
+    out.push({ prefix: legacyPrefix, port: legacyPort });
+  }
+  const seen = new Set();
+  for (const p of out) {
+    if (seen.has(p.prefix)) throw new Error(`PROXIES: "${p.prefix}" ikki marta berilgan`);
+    seen.add(p.prefix);
+  }
+  return out;
+}
+
+// Login ortidagi statik papkalar: `STATIC_MOUNTS=/kassir-pos:/abs/yo'l/dist`.
+// Masalan claudeuz'da polat2'ning kassir-pos build'i. Yo'l ABSOLYUT bo'lishi
+// shart (kod papkasi ko'chganda nisbiy yo'l jimgina buzilmasin). Standart — bo'sh.
+function parseStaticMounts(raw) {
+  const out = [];
+  for (const item of String(raw || '').split(',').map((s) => s.trim()).filter(Boolean)) {
+    const i = item.indexOf(':');
+    const prefix = i > 0 ? item.slice(0, i) : '';
+    const dir = i > 0 ? item.slice(i + 1) : '';
+    if (!validPrefix(prefix) || !dir.startsWith('/')) {
+      throw new Error(`STATIC_MOUNTS noto'g'ri yozuv: "${item}" (kutilgan: /nom:/absolyut/yo'l)`);
+    }
+    out.push({ prefix, dir });
+  }
+  return out;
+}
+
+const PROXIES = parseProxies(process.env.PROXIES, PROXY_PREFIX, PROXY_PORT);
+const STATIC_MOUNTS = parseStaticMounts(process.env.STATIC_MOUNTS);
+for (const s of STATIC_MOUNTS) {
+  if (PROXIES.some((p) => p.prefix === s.prefix)) throw new Error(`"${s.prefix}" ham PROXIES, ham STATIC_MOUNTS'da`);
+}
+
 // Bir vaqtda ochiq bo'lishi mumkin bo'lgan Claude sessiyalari soni.
 // HAR BIR sessiya alohida `claude` subprocess (~300-400 MB), shuning uchun
 // bu to'g'ridan-to'g'ri xotira cheklovi. VPS'da 26 ta root bot + 8 ta
@@ -49,6 +105,10 @@ module.exports = {
   DEFAULT_PERMISSION_MODE,
   PROXY_PREFIX,
   PROXY_PORT,
+  PROXIES,
+  STATIC_MOUNTS,
+  parseProxies,
+  parseStaticMounts,
   MAX_SESSIONS,
   SESSION_IDLE_MINUTES,
 };
