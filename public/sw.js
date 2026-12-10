@@ -2,7 +2,7 @@
 //
 // Nega kerak: avval SW umuman yo'q edi, ya'ni "Bosh ekranga qo'shish"
 // qilingan ilova internetsiz umuman ochilmasdi va har safar barcha
-// fayllarni qaytadan yuklardi (app.js ~75KB, style.css ~45KB,
+// fayllarni qaytadan yuklardi (JS ~75KB, style.css ~45KB,
 // highlight.js ~120KB).
 //
 // ⚠️ Ehtiyotkorlik: noto'g'ri yozilgan SW eski fayllarni abadiy keshda
@@ -17,12 +17,31 @@
 // Statik fayllar o'zgarganda uni oshiring (yoki deploy skriptida
 // avtomatlashtiring), aks holda foydalanuvchi eski qobiqni ko'rishda
 // davom etadi.
-const CACHE_VERSION = 'rootweb-v10';
+const CACHE_VERSION = 'rootweb-v11';
 
 // Faqat login talab qilmaydigan yoki o'zgarmas statik resurslar.
 const SHELL = [
   '/style.css',
-  '/app.js',
+  '/app-core.js',
+  '/markdown.js',
+  '/chat-bubbles.js',
+  '/tool-cards.js',
+  '/permission-cards.js',
+  '/streaming.js',
+  '/outbox.js',
+  '/connection.js',
+  '/messages.js',
+  '/composer.js',
+  '/settings.js',
+  '/composer-tools.js',
+  '/projects.js',
+  '/files.js',
+  '/bots.js',
+  '/logs-status.js',
+  '/bot-chat.js',
+  '/search-nav.js',
+  '/slash-menu.js',
+  '/main.js',
   '/ui-core.js',
   '/bash-explain.js',
   '/theme-boot.js',

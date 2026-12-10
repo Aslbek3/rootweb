@@ -84,7 +84,7 @@ Fayllar API'si (`server/index.js`) `projectId` YOKI to'g'ridan-to'g'ri absolyut 
 
 - **Fayl/papka boshqaruvi** — har bir qatorda yuklab olish, nomini o'zgartirish va o'chirish (tasdiqlash bilan). Server: `fileApi.deleteEntry`/`renameEntry` (`../` chiqishdan va loyiha/papka ILDIZINI o'chirishdan himoyalangan), `DELETE /api/file`, `POST /api/file/rename`.
 - **"Yuqoriga" (`..`) qatori** — `currentDir !== '.'` bo'lganda fayl ro'yxatining boshida chiqadi.
-- **Tezkor ildizga o'tish tugmasi** — `browseRoot` (client-side, `app.js`) o'rnatiladi va fayllar paneli sakraydi; `switch_project` YUBORILMAYDI, faol suhbat buzilmaydi.
+- **Tezkor ildizga o'tish tugmasi** — `browseRoot` (client-side, `public/files.js`) o'rnatiladi va fayllar paneli sakraydi; `switch_project` YUBORILMAYDI, faol suhbat buzilmaydi.
 - Barcha o'zgartiruvchi fayl amallari (`file_write`, `file_delete`, `file_rename`, `file_mkdir`, `file_upload`) audit-logga (`server/data/audit.log`) yoziladi.
 - Yuklangan fayl mavjudini **qayta yozmaydi** — `nom-1.txt`, `nom-2.txt` ... (jimgina bosib ketish `.env` uchun real xavf edi).
 
@@ -112,3 +112,54 @@ Test: `npm test` (unit) va `npm run test:e2e` (brauzer, soxta SDK bilan). Ikkala
 - `server/index.js` boshida `CLAUDE_*`/`CLAUDECODE`/`AI_AGENT` env o'zgaruvchilari tozalanadi (ichki `claude` binary'ni chalg'itmasligi uchun). Config papkasini almashtirish kerak bo'lsa, `ROOTWEB_CLAUDE_CONFIG_DIR` ishlating.
 - `npm install` Node 20+ bilan bajarilishi kerak. nvm ishlatilsa, `PATH`da nvm'ning `bin` papkasi birinchi tursin — aks holda shebang orqali eski tizim node ishlatilib, "Cannot find module 'node:path'" xatosi chiqadi.
 - Hisoblar (A/B): `claude auth login` (eski `claude login` emas) bir vaqtda bitta hisobga ulanadi; hisoblar sahifasi har bir hisobni `server/data/accounts/` da saqlab, almashtirishda jonli `~/.claude/.credentials.json` ni shu nusxaga almashtiradi.
+
+## Qaysi fayl nima qiladi (fayl xaritasi)
+
+Frontend — vanilla JS, bundler yo'q. `public/index.html` oddiy `<script defer>` fayllarni
+**quyidagi tartibda** yuklaydi; hammasi bitta `window.App` obyektini bo'lishadi
+(har fayl o'z IIFE'si ichida; boshqa fayllarga kerak bo'lgan funksiya/konstantalar
+fayl oxirida `Object.assign(App, {...})` bilan eksport qilinadi, o'zgaruvchan holat
+— `App.ws`, `App.busy`, `App.activeProjectId`, `App.currentDir`... — to'g'ridan-to'g'ri
+`App.` orqali o'qiladi/yoziladi). Ilgari bitta `app.js` edi; endi:
+
+| Fayl (tartib bilan) | Nima qiladi |
+|---|---|
+| `bash-explain.js`, `ui-core.js` | (avval yuklanadi) Bash buyruq izohi + `window.RW`: overlay stek, confirm/prompt/formDialog |
+| `app-core.js` | DOM havolalari, umumiy holat (`ws`, `busy`, `activeProjectId`, ...), skroll boshqaruvi. `window.App` shu yerda yaratiladi |
+| `markdown.js` | nusxa olish, kod ranglari (highlight.js), markdown + GFM jadval |
+| `chat-bubbles.js` | `addBubble`, xabar holati (🕓→✓→✓✓), per-turn nusxa, tizim izohi |
+| `tool-cards.js` | tool kartochkalari (Bash/Edit/...), natija, diff |
+| `permission-cards.js` | ruxsat so'rovi va savol (AskUserQuestion) kartochkalari |
+| `streaming.js` | "generating" faollik ko'rsatkichi, delta streaming, `setBusy` |
+| `outbox.js` | `send`, outbox (localStorage), ack/retry, yuklash kuzatuvi |
+| `connection.js` | WebSocket ulanish, heartbeat (ping/pong), qayta ulanish |
+| `messages.js` | tarixni chizish, `handleMessage` (serverdan kelgan barcha voqealar), forma yuborish |
+| `composer.js` | navbatdagi xabarlar, Enter rejimi, kiritish maydoni, to'xtatish/tozalash/chiqish |
+| `settings.js` | mavzu, limit belgisi, bildirishnoma, sozlamalar paneli, drawer ochish/yopish, tezkor tugmalar |
+| `composer-tools.js` | rasm/fayl biriktirish, ruxsat rejimi va Enter menyusi (pill menyu) |
+| `projects.js` | drawer tablari, loyihalar paneli, "+ Loyiha", papka/fayl yuklash tugmalari |
+| `files.js` | fayllar paneli (`loadFiles`), fayl ko'rish/tahrirlash |
+| `bots.js` | botlar (PM2) ro'yxati, polling (ko'rinib turganda) |
+| `logs-status.js` | jonli loglar, VPS holati, favqulodda amallar (unban/SSH) |
+| `bot-chat.js` | bot bilan suhbat, tezkor loyiha almashtirgich |
+| `search-nav.js` | chatdan qidirish, drawer swipe, keng ekran yon paneli, ⋯ menyu |
+| `slash-menu.js` | "/" buyruq/skill menyusi |
+| `main.js` | service worker ro'yxatga olish, instance config, ishga tushirish (`fetchProjects`, `connect`) |
+
+Boshqa frontend: `style.css` (bitta fayl, oxirida "Dizayn-2" bloki), `theme-boot.js` (FOUC'siz
+mavzu), `sw.js` (kesh ro'yxati — yangi `.js` qo'shsangiz `SHELL`ga yozing va `CACHE_VERSION`ni
+oshiring), `login.js`, `accounts.html`/`accounts.js` (A/B hisoblar sahifasi), `telegram.html`/`telegram.js`.
+
+**Qoida:** yangi frontend fayl qo'shsangiz — `index.html`da tartibga mos joyga `<script defer>`,
+`sw.js` `SHELL`ga yozing. Fayllar aynan shu tartibda yuklanadi: yuklanish paytidagi (top-level)
+kod faqat OLDINGI fayllardagi narsalarni ishlatishi mumkin; funksiya ichida esa istalgan
+faylniki (`App.nom`) mumkin.
+
+Backend (`server/`): `index.js` — Express + WS (auth, Origin tekshiruvi, marshrutlar),
+`sessionManager.js` — SDK sessiyalari, `canUseTool`, ack/outbox serveri, `chatHandler.js` —
+`{type:'chat'}` qabul qilish, `bashPolicy.js` — Bash siyosati, `auth.js` — sayt paroli/sessiya,
+`authManager.js` + `accounts.js` + `accountUsage.js` + `pendingEvict.js` — Claude hisoblari (A/B),
+tokenlar, limitlar, `projects.js` — loyihalar, `fileApi.js` — fayllar API, `pm2Manager.js` — botlar,
+`systemStatus.js` + `emergency.js` — VPS holati/favqulodda, `telegramTool.js`/`telegramListener.js` —
+Telegram, `slashCommands.js` — "/" ro'yxati, `atomicFile.js`, `auditLog.js`, `config.js`, `claudeBin.js` — yordamchilar.
+Testlar: `test/*.test.js` (unit, soxta SDK), `test/e2e/*.e2e.js` (Playwright, `tempServer`), `test/fakeSdk/`.
