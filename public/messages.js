@@ -194,11 +194,11 @@
       case 'result': {
         if (isReplay) {
           if (msg.isError) addSystemNote('⚠️ ' + (msg.message || 'Xatolik yuz berdi'));
-          addTurnCopy();
+          addTurnCopy(msg.durationMs);
           break;
         }
         finalizeAllStreams();
-        addTurnCopy();
+        addTurnCopy(msg.durationMs);
         // Bitta navbat tugadi. Navbatda kutayotgan xabar bo'lsa — endi
         // uning navbati keldi, ya'ni ish DAVOM etadi va "band" holatini
         // saqlab qolamiz. Aks holda ish tugadi.

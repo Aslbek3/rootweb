@@ -4,6 +4,14 @@
 // `script-src 'unsafe-inline'` talab qilardi — bu esa XSS himoyasining
 // asosiy qismini bekor qiladi. Alohida faylga chiqarilgani uchun endi
 // qat'iy `script-src 'self'` siyosati ishlaydi.
+// Saqlangan mavzu (theme-boot.js login'dan oldin ochiq emas — u faqat kirgandan
+// keyin beriladi, shuning uchun bu yerda xuddi shu mantiq takrorlangan).
+try {
+  let t = localStorage.getItem('rootwebTheme') || 'claude';
+  if (t === 'system') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'claude' : 'light';
+  if (t !== 'claude') document.documentElement.setAttribute('data-theme', t);
+} catch { /* localStorage o'chirilgan */ }
+
 const form = document.getElementById('loginForm');
 const errorMsg = document.getElementById('errorMsg');
 const passwordInput = document.getElementById('password');

@@ -8,9 +8,27 @@
   // "tizim" varianti qo'shildi: telefon kechqurun avtomatik qorong'i rejimga
   // o'tsa, ilova ham o'tadi. Avval faqat 3 ta qo'lda tanlanadigan mavzu bor
   // edi va `prefers-color-scheme` umuman ishlatilmasdi.
-  const THEME_ORDER = ['system', 'claude', 'black', 'light'];
-  const THEME_LABEL = { system: 'Tizim', claude: 'Claude', black: "Qora", light: "Yorug'" };
-  const THEME_COLOR = { claude: '#262624', black: '#050505', light: '#faf9f5' };
+  const THEME_ORDER = ['system', 'claude', 'black', 'light', 'havo'];
+  const THEME_LABEL = { system: 'Tizim', claude: 'Claude', black: "Qora", light: "Yorug'", havo: 'Havo' };
+  const THEME_COLOR = { claude: '#262624', black: '#050505', light: '#faf9f5', havo: '#eceff5' };
+  const themeCards = document.querySelectorAll('[data-theme-choice]');
+
+  // Havo mavzusi uchun yorug' kod ranglari (highlight.js github-light) — FAQAT shu mavzuda ulanadi.
+  const HLJS_LIGHT_ID = 'hljsLightCss';
+  function syncHljsLight(effective) {
+    let link = document.getElementById(HLJS_LIGHT_ID);
+    if (effective === 'havo') {
+      if (!link) {
+        link = document.createElement('link');
+        link.id = HLJS_LIGHT_ID;
+        link.rel = 'stylesheet';
+        link.href = '/vendor/highlight-github-light.min.css';
+        document.head.appendChild(link);
+      }
+    } else if (link) {
+      link.remove();
+    }
+  }
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   const darkMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
@@ -25,6 +43,8 @@
     if (effective === 'claude') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', effective);
     if (themeMeta) themeMeta.setAttribute('content', THEME_COLOR[effective] || THEME_COLOR.claude);
+    syncHljsLight(effective);
+    themeCards.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.themeChoice === theme)));
     themeBtn.title = `Mavzu: ${THEME_LABEL[theme]} (bosib almashtiring)`;
     // Sozlamalar panelida joriy qiymat matn bilan ko'rsatiladi (avval bu
     // topbar'dagi ikonka edi va qaysi mavzu tanlanganini bilib bo'lmasdi).
@@ -41,6 +61,8 @@
     const idx = THEME_ORDER.indexOf(current);
     applyTheme(THEME_ORDER[(idx + 1) % THEME_ORDER.length]);
   });
+
+  themeCards.forEach((c) => c.addEventListener('click', () => applyTheme(c.dataset.themeChoice)));
 
   // OS mavzusi o'zgarsa, "tizim" rejimida darhol ergashamiz.
   if (darkMq && darkMq.addEventListener) {

@@ -2293,3 +2293,262 @@ button.icon-btn.project-more { display: none; flex-shrink: 0; }
 .dialog-input.invalid { border-color: var(--danger); }
 select.dialog-input { appearance: auto; }
 textarea.dialog-input { resize: vertical; min-height: 56px; }
+
+
+/* ============================================================
+   Mavzu: "Havo" — uzoq ishlaganda ko'zni charchatmaydigan yorug' dizayn.
+   Faqat :root[data-theme="havo"] ichida; boshqa mavzularga ta'sir qilmaydi.
+   Sof oq/sof qora yo'q; matn kontrasti WCAG AA (test/e2e/havo.e2e.js tekshiradi).
+   ============================================================ */
+:root[data-theme="havo"] {
+  color-scheme: light;
+  --bg: #eceff5;
+  --bg-elev: #f6f5f2;
+  --bg-elev-2: #ebeae6;
+  --bg-elev-3: #e0dfda;
+  --border: rgba(50, 60, 95, 0.11);
+  --border-strong: rgba(50, 60, 95, 0.2);
+  --text: #2f3441;
+  --text-dim: #565d6d;
+  --accent: #6558d3;
+  --accent-bright: #5448c0;
+  --accent-dim: #4c41b0;
+  --accent-glow: rgba(101, 88, 211, 0.25);
+  --accent-wash: rgba(101, 88, 211, 0.1);
+  --danger: #b13434;
+  --danger-wash: rgba(177, 52, 52, 0.09);
+  --ok: #26704a;
+  --ok-wash: rgba(38, 112, 74, 0.1);
+  --warn: #805a00;
+  --havo-grad-top: #e6ebf4;
+  --havo-grad-bottom: #f4f2ee;
+  --havo-shadow: 0 1px 2px rgba(50, 60, 95, 0.08), 0 6px 18px -8px rgba(50, 60, 95, 0.22);
+  --radius: 16px;
+}
+:root[data-theme="havo"] body,
+:root[data-theme="havo"] .login-body {
+  background: linear-gradient(180deg, var(--havo-grad-top) 0%, var(--havo-grad-bottom) 100%) fixed;
+}
+:root[data-theme="havo"] .app-shell,
+:root[data-theme="havo"] #messages,
+:root[data-theme="havo"] .composer-wrap { background: transparent; }
+:root[data-theme="havo"] .overlay,
+:root[data-theme="havo"] .dialog-overlay { background: rgba(47, 52, 65, 0.32); }
+:root[data-theme="havo"] .limit-badge.lvl-warn { color: var(--warn); }
+
+/* --- topbar: fonga yaqin, deyarli sezilmas ajratish --- */
+:root[data-theme="havo"] header.topbar {
+  background: rgba(236, 239, 245, 0.85);
+  border-bottom: 1px solid rgba(50, 60, 95, 0.07);
+}
+
+/* --- yon panel --- */
+:root[data-theme="havo"] .drawer {
+  background: var(--bg-elev);
+  border-right: 1px solid rgba(50, 60, 95, 0.07);
+  box-shadow: 24px 0 48px -24px rgba(50, 60, 95, 0.3);
+}
+:root[data-theme="havo"] .project-row {
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme="havo"] .project-row.active {
+  background: var(--accent-wash);
+  border-color: rgba(101, 88, 211, 0.22);
+}
+@media (min-width: 1200px) {
+  :root[data-theme="havo"] .drawer,
+  :root[data-theme="havo"] .drawer.open {
+    background: rgba(246, 245, 242, 0.45);
+    box-shadow: none;
+  }
+  :root[data-theme="havo"] .project-row.active { box-shadow: none; }
+  @media (hover: hover) and (pointer: fine) {
+    :root[data-theme="havo"] .project-row:not(.active):hover { background: rgba(50, 60, 95, 0.05); }
+  }
+}
+
+/* --- chat: tipografiya --- */
+:root[data-theme="havo"] #messages { gap: 18px; font-size: 15.5px; line-height: 1.62; padding-top: 20px; }
+:root[data-theme="havo"] .line.user .line-content {
+  background: rgba(250, 250, 248, 0.72);
+  border: none;
+  border-radius: 22px;
+  padding: 9px 18px;
+  box-shadow: var(--havo-shadow);
+  font-size: 15px;
+  line-height: 1.5;
+}
+:root[data-theme="havo"] .line:not(.user) .line-content { font-size: 15.5px; line-height: 1.62; padding: 2px 0; }
+:root[data-theme="havo"] .line-content p { margin: 0 0 12px; }
+:root[data-theme="havo"] .line-content p:last-child { margin-bottom: 0; }
+:root[data-theme="havo"] .line-content h3,
+:root[data-theme="havo"] .line-content h4,
+:root[data-theme="havo"] .line-content h5,
+:root[data-theme="havo"] .line-content h6 {
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  margin: 20px 0 8px;
+}
+:root[data-theme="havo"] .line-content h3 { font-size: 21px; }
+:root[data-theme="havo"] .line-content h4 { font-size: 18px; }
+:root[data-theme="havo"] .line-content h5 { font-size: 16.5px; }
+:root[data-theme="havo"] .line-content h6 { font-size: 15.5px; }
+:root[data-theme="havo"] .line-content h3:first-child,
+:root[data-theme="havo"] .line-content h4:first-child,
+:root[data-theme="havo"] .line-content h5:first-child,
+:root[data-theme="havo"] .line-content h6:first-child { margin-top: 0; }
+:root[data-theme="havo"] .line-content ul { margin: 8px 0 14px; padding-left: 22px; }
+:root[data-theme="havo"] .line-content li { margin: 6px 0; }
+:root[data-theme="havo"] .line-content li::marker { color: var(--accent); }
+:root[data-theme="havo"] .line-content strong { font-weight: 700; color: var(--text); }
+:root[data-theme="havo"] .line-content :not(pre) > code {
+  background: rgba(101, 88, 211, 0.09);
+  color: var(--accent-dim);
+  font-size: 13.5px;
+}
+
+/* navbat oxiridagi kulrang meta qator ("N soniyada tayyor") — faqat shu mavzuda */
+.turn-meta { display: none; }
+:root[data-theme="havo"] .turn-meta {
+  display: inline;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+:root[data-theme="havo"] .turn-actions { display: flex; align-items: center; gap: 12px; padding: 0 0 4px; }
+
+/* --- tool kartochkalari --- */
+:root[data-theme="havo"] .tool-card,
+:root[data-theme="havo"] .tool-card.ok,
+:root[data-theme="havo"] .tool-card.error {
+  background: rgba(50, 60, 95, 0.06);
+  border: 1px solid transparent;
+  border-radius: 12px;
+}
+:root[data-theme="havo"] .tool-card.error { background: var(--danger-wash); }
+:root[data-theme="havo"] .tool-tag { background: rgba(101, 88, 211, 0.12); color: var(--accent-dim); }
+:root[data-theme="havo"] .permission-card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  box-shadow: var(--havo-shadow);
+  border-radius: 14px;
+}
+
+/* --- kod bloklari (highlight.js github-light faqat shu mavzuda ulanadi) --- */
+:root[data-theme="havo"] .line-content pre {
+  background: #f1efeb;
+  border: 1px solid rgba(50, 60, 95, 0.08);
+  border-radius: 12px;
+}
+:root[data-theme="havo"] pre code.hljs,
+:root[data-theme="havo"] .hljs { background: transparent; color: var(--text); }
+/* github-light ranglari AA kontrastiga yetmaydigan joylar — biroz to'qroq */
+:root[data-theme="havo"] .hljs-comment,
+:root[data-theme="havo"] .hljs-quote,
+:root[data-theme="havo"] .hljs-code,
+:root[data-theme="havo"] .hljs-formula { color: #586070; }
+:root[data-theme="havo"] .hljs-keyword,
+:root[data-theme="havo"] .hljs-doctag,
+:root[data-theme="havo"] .hljs-template-tag,
+:root[data-theme="havo"] .hljs-template-variable,
+:root[data-theme="havo"] .hljs-type { color: #b61f31; }
+:root[data-theme="havo"] .hljs-built_in,
+:root[data-theme="havo"] .hljs-symbol { color: #a04000; }
+:root[data-theme="havo"] .hljs-name,
+:root[data-theme="havo"] .hljs-selector-tag { color: #1c6b31; }
+:root[data-theme="havo"] .hljs-title,
+:root[data-theme="havo"] .hljs-title.function_ { color: #6a3fbf; }
+:root[data-theme="havo"] .line-content .table-wrap { border-color: var(--border); }
+:root[data-theme="havo"] .line-content th,
+:root[data-theme="havo"] .line-content td { border-color: rgba(50, 60, 95, 0.09); }
+:root[data-theme="havo"] .line-content thead th { background: rgba(50, 60, 95, 0.05); }
+:root[data-theme="havo"] .file-viewer-content .hljs-keyword { color: #b61f31; }
+
+/* --- composer: suzib turgan yumaloq tabletka --- */
+:root[data-theme="havo"] .composer-wrap { padding: 8px 16px calc(16px + var(--safe-bottom)); }
+:root[data-theme="havo"] #composer {
+  background: rgba(250, 250, 248, 0.86);
+  border: none;
+  border-radius: 28px;
+  box-shadow: 0 10px 30px -10px rgba(50, 60, 95, 0.32), 0 1px 3px rgba(50, 60, 95, 0.12);
+}
+:root[data-theme="havo"] #composer:focus-within {
+  border: none;
+  box-shadow: 0 10px 30px -10px rgba(50, 60, 95, 0.32), 0 0 0 2px var(--accent-glow);
+}
+:root[data-theme="havo"] #composer button#sendBtn {
+  background: linear-gradient(135deg, #7a6ee2 0%, #5a4ecf 100%);
+  box-shadow: 0 4px 10px -3px rgba(90, 78, 207, 0.55);
+}
+:root[data-theme="havo"] #composer button#sendBtn:disabled { opacity: 0.4; background: var(--text-dim); box-shadow: none; }
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="havo"] #composer button#sendBtn:not(:disabled):hover { background: linear-gradient(135deg, #8579ea 0%, #6559d8 100%); }
+}
+:root[data-theme="havo"] .mode-pill,
+:root[data-theme="havo"] .enter-pill {
+  font-size: 11.5px;
+  padding: 5px 10px;
+  border: none;
+  background: rgba(50, 60, 95, 0.06);
+  color: var(--text-dim);
+}
+:root[data-theme="havo"] .mode-pill[data-mode="plan"] { color: var(--accent-dim); border: none; }
+:root[data-theme="havo"] .mode-pill[data-mode="acceptEdits"] { color: var(--ok); border: none; }
+:root[data-theme="havo"] .mode-pill.on { color: var(--accent-dim); border: none; }
+:root[data-theme="havo"] #composer button.icon-btn-sm {
+  border: none;
+  background: rgba(50, 60, 95, 0.06);
+  color: var(--text-dim);
+  width: 30px;
+  height: 30px;
+}
+
+/* --- oynasimon xiralik: faqat composer va topbar, qo'llab-quvvatlansa --- */
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :root[data-theme="havo"] header.topbar {
+    background: rgba(236, 239, 245, 0.6);
+    -webkit-backdrop-filter: blur(14px) saturate(1.15);
+    backdrop-filter: blur(14px) saturate(1.15);
+  }
+  :root[data-theme="havo"] #composer {
+    background: rgba(250, 250, 248, 0.62);
+    -webkit-backdrop-filter: blur(16px) saturate(1.15);
+    backdrop-filter: blur(16px) saturate(1.15);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="havo"] header.topbar { background: #eceff5; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-theme="havo"] #composer { background: #f6f5f2; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (max-width: 600px) {
+  :root[data-theme="havo"] #composer { border-radius: 22px; }
+  :root[data-theme="havo"] .line.user .line-content { border-radius: 18px; padding: 8px 14px; }
+  :root[data-theme="havo"] .composer-wrap { padding-left: 12px; padding-right: 12px; }
+}
+
+/* --- sozlamalardagi mavzu tanlash kartochkalari (hamma mavzuda bir xil joylashuv) --- */
+.theme-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 6px; margin-top: 10px; }
+.theme-card {
+  display: flex; flex-direction: column; gap: 6px; align-items: stretch;
+  padding: 7px; font: inherit; font-size: 12px; color: var(--text);
+  background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: 12px; cursor: pointer;
+}
+.theme-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+.theme-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-glow); }
+.theme-card-name { text-align: center; }
+.theme-prev {
+  --pb: #262624; --pp: #4a2f26; --pl: #a4a196;
+  position: relative; height: 42px; border-radius: 8px; overflow: hidden; background: var(--pb);
+  border: 1px solid rgba(128, 128, 128, 0.3);
+}
+.theme-prev::before { content: ''; position: absolute; right: 6px; top: 7px; width: 26px; height: 9px; border-radius: 6px; background: var(--pp); }
+.theme-prev::after { content: ''; position: absolute; left: 6px; bottom: 8px; width: 34px; height: 5px; border-radius: 3px; background: var(--pl); box-shadow: 0 -10px 0 -1px var(--pl); }
+.tp-claude { --pb: #262624; --pp: #5a362a; --pl: #a4a196; }
+.tp-black { --pb: #050505; --pp: #3a241d; --pl: #8f8c82; }
+.tp-light { --pb: #faf9f5; --pp: #f0d5c9; --pl: #8a867c; }
+.tp-havo { background: linear-gradient(180deg, #e6ebf4, #f4f2ee); --pp: #fbfbf9; --pl: #8a90a0; }
+.tp-havo::before { box-shadow: 0 1px 3px rgba(50, 60, 95, 0.3); }
+.tp-system { background: linear-gradient(135deg, #262624 50%, #faf9f5 50%); --pp: #888; --pl: #888; }

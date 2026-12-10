@@ -162,4 +162,6 @@ Backend (`server/`): `index.js` — Express + WS (auth, Origin tekshiruvi, marsh
 tokenlar, limitlar, `projects.js` — loyihalar, `fileApi.js` — fayllar API, `pm2Manager.js` — botlar,
 `systemStatus.js` + `emergency.js` — VPS holati/favqulodda, `telegramTool.js`/`telegramListener.js` —
 Telegram, `slashCommands.js` — "/" ro'yxati, `atomicFile.js`, `auditLog.js`, `config.js`, `claudeBin.js` — yordamchilar.
+**Mavzular:** `settings.js` (THEME_ORDER/THEME_LABEL/`applyTheme`) + `style.css` (`:root[data-theme="..."]` bloklari; "Havo" — oxiridagi katta blok) + `theme-boot.js` (FOUC'siz). Yangi mavzu: shu uchala joyga + `index.html`dagi `#themeCards` kartochkasi. "Havo" faqat shu mavzuda `vendor/highlight-github-light.min.css`ni dinamik ulaydi. `login.html`da `theme-boot.js` ishlamaydi (u auth'ning ochiq ro'yxatida yo'q) — mavzu `login.js` boshida qo'llanadi.
+
 Testlar: `test/*.test.js` (unit, soxta SDK), `test/e2e/*.e2e.js` (Playwright, `tempServer`), `test/fakeSdk/`.
