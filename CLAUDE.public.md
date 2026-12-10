@@ -113,6 +113,24 @@ Test: `npm test` (unit) va `npm run test:e2e` (brauzer, soxta SDK bilan). Ikkala
 - `npm install` Node 20+ bilan bajarilishi kerak. nvm ishlatilsa, `PATH`da nvm'ning `bin` papkasi birinchi tursin — aks holda shebang orqali eski tizim node ishlatilib, "Cannot find module 'node:path'" xatosi chiqadi.
 - Hisoblar (A/B): `claude auth login` (eski `claude login` emas) bir vaqtda bitta hisobga ulanadi; hisoblar sahifasi har bir hisobni `server/data/accounts/` da saqlab, almashtirishda jonli `~/.claude/.credentials.json` ni shu nusxaga almashtiradi.
 
+## claudeuz (ikkinchi sayt) — alohida repo, shu repo faqat yangilanish manbai
+
+`https://claudeuz.duckdns.org` — shu kodning `INSTANCE_MODE=sandbox` o'rnatmasi. U `/root/vps/claudeweb/app/`
+da, **alohida `Aslbek3/claudeweb` repo'si** (PRIVATE, `origin`) bilan ishlaydi; egasi `claudeweb`, alohida PM2
+daemoni, port 3210. Bu repo (`Aslbek3/rootweb`) u yerda `upstream` — **faqat o'qish** (push manzili
+`PUSH_TAQIQLANGAN`). claudeuz'dan rootweb'ga hech qachon push qilinmaydi.
+
+**claudeuz'ni rootweb'dan yangilash** (batafsil: `/root/vps/claudeweb/CLAUDE.md`): `git fetch upstream` →
+`yangilash-YYYYMMDD` branchi → `git merge upstream/main` (ziddiyatda claudeuz o'zgarishlarini saqlab) →
+`npm22 ci` → `npm test` (soxta SDK) → 3299 portda sinov → main'ga birlashtirib `pm2 restart claude-code-web`.
+
+Farqlar faqat `.env`/`data`da — kodda `INSTANCE_MODE` bo'yicha shartli joylar:
+`server/config.js` (standart ruxsat rejimi), `sessionManager.js` (sandbox'da "avto" Bash faqat denylist bilan),
+`pm2Manager.js` (sandbox faqat o'z PM2 daemoni), `index.js` (favqulodda amallar faqat root).
+Sandbox'ga xos sozlamalar (standart — o'chiq): `PROXIES=/savdo:3212,/kassa:XXXX`, `STATIC_MOUNTS=/prefiks:/abs/yo'l`.
+⚠️ Bu repo'ga qilingan HAR o'zgarish keyingi yangilashda claudeuz'ga ham o'tadi: sandbox'ni ham ko'zda tuting
+(`test/e2e/sandbox.e2e.js` shuni tekshiradi). claudeuz'ning `app/`, `.env`, `server/data`siga rootweb'dan tegmang.
+
 ## Qaysi fayl nima qiladi (fayl xaritasi)
 
 Frontend — vanilla JS, bundler yo'q. `public/index.html` oddiy `<script defer>` fayllarni
