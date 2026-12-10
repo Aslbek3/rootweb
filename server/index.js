@@ -28,6 +28,7 @@ const authManager = require('./authManager');
 const telegramTool = require('./telegramTool');
 const telegramListener = require('./telegramListener');
 const accounts = require('./accounts');
+const { createAccountUsage } = require('./accountUsage');
 const pm2Manager = require('./pm2Manager');
 const auditLog = require('./auditLog');
 const authLib = require('./auth');
@@ -725,15 +726,45 @@ app.put('/api/file', (req, res) => {
 
 // ---------------- claude hisoblari A/B (ulash + almashtirish, saytdan) ----------------
 
-app.get('/api/accounts', (req, res) => {
-  res.json(accounts.listAccounts());
+// Har bir hisobning obuna limiti (`accountUsage.js`). Token/credentials
+// javobga HECH QACHON kirmaydi — faqat foiz, qayta tiklanish vaqti va holat.
+const accountUsage = createAccountUsage({ accounts, getSessionRateLimits: sessionManager.getRateLimitsForSlot });
+// CLI yangilagan faol hisob tokeni slotga muntazam saqlansin (`accounts.js`).
+accounts.startSyncTimer();
+
+// Sahifa ochilganda/yangilanganda avval faol slot sinxronlanadi — keyingi
+// almashtirishda yangilangan token yo'qolmasin.
+app.get('/api/accounts', async (req, res) => {
+  try { await accounts.syncActiveSlot(); } catch { /* ogohlantirish accounts.js'da */ }
+  // Almashtirishda band bo'lib, hali eski hisobda ishlayotgan sessiyalar.
+  res.json({ ...accounts.listAccounts(), pendingSessions: sessionManager.pendingEvictCount() });
 });
 
-app.post('/api/accounts/start', (req, res) => {
+// Keshdan (60s). Ikki hisob parallel tekshiriladi.
+app.get('/api/accounts/usage', async (req, res) => {
+  try {
+    res.json({ ...(await accountUsage.getUsage()), serverNow: Date.now() });
+  } catch (err) {
+    res.status(500).json({ error: "Limitlarni olib bo'lmadi" });
+  }
+});
+
+// Keshni chetlab, hozir qayta tekshiradi ("↻ Yangilash").
+app.post('/api/accounts/usage/refresh', async (req, res) => {
+  try {
+    res.json({ ...(await accountUsage.getUsage({ force: true })), serverNow: Date.now() });
+  } catch (err) {
+    res.status(500).json({ error: "Limitlarni olib bo'lmadi" });
+  }
+});
+
+// `authManager.start` login jarayonini ochishdan OLDIN faol hisobning jonli
+// tokenini slotga sinxronlaydi (login jonli faylni ustidan yozadi).
+app.post('/api/accounts/start', async (req, res) => {
   const { slot } = req.body || {};
   if (slot !== 'A' && slot !== 'B') return res.status(400).json({ error: "slot 'A' yoki 'B' bo'lishi kerak" });
   try {
-    res.json(authManager.start(slot));
+    res.json(await authManager.start(slot));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -767,12 +798,12 @@ app.post('/api/accounts/submit', (req, res) => {
 // terminal `claude` bilan UMUMIY — CLAUDE.md'ga qarang) — shu sabab
 // almashtirish faqat bu veb-ilovaga emas, Aslbekning terminaldagi shaxsiy
 // `claude` sessiyalariga ham ta'sir qiladi.
-app.post('/api/accounts/switch', (req, res) => {
+app.post('/api/accounts/switch', async (req, res) => {
   const { slot } = req.body || {};
   if (slot !== 'A' && slot !== 'B') return res.status(400).json({ error: "slot 'A' yoki 'B' bo'lishi kerak" });
   const alreadyActive = accounts.getActive() === slot;
   try {
-    const info = accounts.switchTo(slot);
+    const info = await accounts.switchTo(slot);
     const evictResult = alreadyActive ? { evicted: 0, skipped: 0 } : sessionManager.evictAllSessions('account_switch');
     auditLog.log('account_switched', { slot, email: info.email, alreadyActive, ...evictResult });
     res.json({ ok: true, slot, ...info, ...evictResult });

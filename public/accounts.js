@@ -21,6 +21,24 @@ const statusMsg = document.getElementById('statusMsg');
 
 let polling = null;
 let activeSlot = null; // hozir login qilinayotgan slot
+// "Qayta ulash" bosilganda havola uchun tab OLDINDAN ochiladi (bosish
+// paytida — aks holda brauzer popup'ni to'sadi), havola kelgach unga yo'naltiriladi.
+let pendingLoginTab = null;
+let focusedCodeForLogin = false;
+
+// ---------------- obuna limitlari ----------------
+const usageCheckedEl = document.getElementById('usageChecked');
+const usageRefreshBtn = document.getElementById('usageRefreshBtn');
+const usageEls = { A: document.getElementById('usageA'), B: document.getElementById('usageB') };
+const hintEls = { A: document.getElementById('hintA'), B: document.getElementById('hintB') };
+const switchBtns = { A: null, B: null };
+let accountsData = null;
+let usageData = null;
+// Server soati bilan telefon soati farq qilishi mumkin — "N daqiqa oldin"
+// server bergan yoshdan hisoblanadi.
+let usageAgeAtReceive = 0;
+let usageReceivedAt = 0;
+const WEEKLY_SWITCH_HINT_PCT = 90;
 
 function safeHttpUrl(raw) {
   try {
@@ -62,6 +80,7 @@ function renderSlot(slot, data, active) {
   const reconnectBtn = slot === 'A' ? reconnectA : reconnectB;
   actionsEl.textContent = '';
 
+  switchBtns[slot] = null;
   if (!data.connected) {
     infoEl.textContent = 'Hali ulanmagan';
     reconnectBtn.classList.add('hidden');
@@ -95,6 +114,7 @@ function renderSlot(slot, data, active) {
   reconnectBtn.classList.remove('hidden');
   reconnectBtn.onclick = () => startLogin(slot);
 
+  switchBtns[slot] = null;
   if (!active) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -102,15 +122,33 @@ function renderSlot(slot, data, active) {
     btn.textContent = "Shu hisobga o'tish";
     btn.addEventListener('click', () => switchAccount(slot));
     actionsEl.appendChild(btn);
+    switchBtns[slot] = btn;
   }
+}
+
+// Almashtirishda band bo'lgan sessiyalar eski hisobda ishini tugatadi,
+// so'ng server ularni yopadi — son 0 bo'lguncha vaqti-vaqti bilan tekshiriladi.
+const pendingEl = document.getElementById('pendingSessions');
+const PENDING_POLL_MS = 15 * 1000;
+let pendingTimer = null;
+
+function renderPendingSessions(n) {
+  const count = Number(n) || 0;
+  pendingEl.textContent = count ? `${count} ta sessiya ish tugagach yangi hisobga o'tadi` : '';
+  pendingEl.classList.toggle('hidden', !count);
+  clearTimeout(pendingTimer);
+  pendingTimer = count ? setTimeout(loadAccounts, PENDING_POLL_MS) : null;
 }
 
 async function loadAccounts() {
   try {
     const res = await fetch('/api/accounts');
     const data = await res.json();
+    accountsData = data;
     renderSlot('A', data.slots.A, data.active === 'A');
     renderSlot('B', data.slots.B, data.active === 'B');
+    renderPendingSessions(data.pendingSessions);
+    renderUsage();
   } catch {
     infoA.textContent = infoB.textContent = "Yuklab bo'lmadi";
   }
@@ -128,9 +166,10 @@ async function switchAccount(slot) {
     const data = await res.json();
     if (!res.ok) { window.alert(data.error || 'Xatolik'); return; }
     let msg = `Hisob ${slot}ga o'tildi (${data.email || ''}).`;
-    if (data.skipped) msg += ` ${data.skipped} ta band suhbat eski hisobda davom etmoqda — tugagach/chatni tozalagach yangilanadi.`;
+    if (data.skipped) msg += ` ${data.skipped} ta sessiya ish tugagach yangi hisobga o'tadi.`;
     window.alert(msg);
     loadAccounts();
+    loadUsage(false);
   } catch {
     window.alert("Serverga ulanib bo'lmadi");
   }
@@ -154,6 +193,14 @@ function render(state) {
     a.textContent = urlMatch[0];
     box.appendChild(a);
     linkArea.appendChild(box);
+    if (pendingLoginTab && !pendingLoginTab.closed) {
+      try { pendingLoginTab.location.href = href; } catch { /* tab yopilgan */ }
+      pendingLoginTab = null;
+    }
+    if (!focusedCodeForLogin && !codeInput.disabled) {
+      focusedCodeForLogin = true;
+      codeInput.focus();
+    }
   }
 
   if (state.done) {
@@ -165,7 +212,8 @@ function render(state) {
     statusMsg.textContent = state.success
       ? `Muvaffaqiyatli ulandi${state.accountInfo && state.accountInfo.email ? ': ' + state.accountInfo.email : ''}!`
       : "Xatolik yuz berdi (yuqoridagi output'ni ko'ring)";
-    if (state.success) loadAccounts();
+    if (pendingLoginTab) { try { pendingLoginTab.close(); } catch { /* */ } pendingLoginTab = null; }
+    if (state.success) { loadAccounts(); loadUsage(true); }
   } else if (state.running) {
     statusMsg.className = 'auth-status dim';
     statusMsg.textContent = 'Jarayon ishlamoqda…';
@@ -179,8 +227,14 @@ async function poll() {
   } catch { /* vaqtinchalik tarmoq uzilishi — keyingi poll'da qayta uriniladi */ }
 }
 
-async function startLogin(slot) {
+async function startLogin(slot, { openTab = false } = {}) {
   activeSlot = slot;
+  focusedCodeForLogin = false;
+  if (openTab) {
+    // Bosish ichida, sinxron — popup bloklanmasin. `opener` uziladi.
+    pendingLoginTab = window.open('', '_blank');
+    if (pendingLoginTab) { try { pendingLoginTab.opener = null; } catch { /* */ } }
+  }
   loginCard.classList.remove('hidden');
   loginTitle.textContent = `Hisob ${slot}ni ulash`;
   loginCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -200,6 +254,7 @@ async function startLogin(slot) {
     if (!res.ok) {
       statusMsg.className = 'auth-status err';
       statusMsg.textContent = data.error || 'Xatolik';
+      if (pendingLoginTab) { try { pendingLoginTab.close(); } catch { /* */ } pendingLoginTab = null; }
       return;
     }
     render(data);
@@ -238,4 +293,166 @@ submitBtn.addEventListener('click', async () => {
   }
 });
 
+// ---------------- obuna limitlari: chizish ----------------
+
+function levelClass(p) {
+  if (p > 90) return 'lvl-bad';
+  if (p >= 70) return 'lvl-warn';
+  return 'lvl-ok';
+}
+
+// "2 kun 5 soat", "5 soat 12 daqiqa", "12 daqiqa".
+function fmtUntil(iso) {
+  const t = Date.parse(iso || '');
+  if (!Number.isFinite(t)) return '';
+  let ms = t - Date.now();
+  if (ms <= 60 * 1000) return 'hozir';
+  const d = Math.floor(ms / 86400000); ms -= d * 86400000;
+  const h = Math.floor(ms / 3600000); ms -= h * 3600000;
+  const m = Math.floor(ms / 60000);
+  if (d > 0) return h > 0 ? `${d} kun ${h} soat` : `${d} kun`;
+  if (h > 0) return m > 0 ? `${h} soat ${m} daqiqa` : `${h} soat`;
+  return `${m} daqiqa`;
+}
+
+function fmtAgo(ms) {
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'hozirgina';
+  if (min < 60) return `${min} daqiqa oldin`;
+  const h = Math.floor(min / 60);
+  return `${h} soat oldin`;
+}
+
+function renderChecked() {
+  if (!usageData) return;
+  const age = usageAgeAtReceive + (Date.now() - usageReceivedAt);
+  usageCheckedEl.textContent = `oxirgi tekshiruv: ${fmtAgo(age)}`;
+}
+
+function barRow(label, w) {
+  const row = document.createElement('div');
+  row.className = 'rl-row';
+  const top = document.createElement('div');
+  top.className = 'rl-label-row';
+  const name = document.createElement('span');
+  name.className = 'rl-name';
+  name.textContent = label;
+  const pct = document.createElement('span');
+  pct.className = 'rl-pct';
+  pct.textContent = w ? `${Math.round(w.percent)}%` : '—';
+  top.append(name, pct);
+  const track = document.createElement('div');
+  track.className = 'rl-track';
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-label', label);
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', '100');
+  const fill = document.createElement('div');
+  fill.className = `rl-fill ${w ? levelClass(w.percent) : 'lvl-ok'}`;
+  fill.style.width = `${w ? Math.max(0, Math.min(100, w.percent)) : 0}%`;
+  if (w) track.setAttribute('aria-valuenow', String(Math.round(w.percent)));
+  track.appendChild(fill);
+  row.append(top, track);
+  const until = w && w.resetsAt ? fmtUntil(w.resetsAt) : '';
+  if (until) {
+    const reset = document.createElement('div');
+    reset.className = 'rl-reset';
+    reset.textContent = `qayta tiklanadi: ${until}`;
+    row.appendChild(reset);
+  }
+  return row;
+}
+
+function renderSlotUsage(slot) {
+  const box = usageEls[slot];
+  const info = accountsData && accountsData.slots[slot];
+  box.textContent = '';
+  if (info && !info.connected) return; // ulanmagan — "Ulash" tugmasi yetarli
+  const u = usageData && usageData.slots && usageData.slots[slot];
+  if (!u) {
+    const sk = document.createElement('div');
+    sk.className = 'usage-skeleton';
+    box.appendChild(sk);
+    return;
+  }
+  const st = document.createElement('div');
+  st.className = `token-status ${u.tokenStatus}`;
+  st.textContent = u.tokenStatus === 'ok' ? '✓ ishlayapti'
+    : u.tokenStatus === 'expired' ? '⚠️ eskirgan' : "⚠️ tekshirib bo'lmadi";
+  if (u.tokenStatus !== 'ok' && u.message) {
+    const m = document.createElement('span');
+    m.className = 'token-msg';
+    m.textContent = `— ${u.message}`;
+    st.appendChild(m);
+  }
+  box.appendChild(st);
+  if (u.tokenStatus === 'expired') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'auth-btn reconnect-big';
+    btn.textContent = 'Qayta ulash';
+    btn.addEventListener('click', () => startLogin(slot, { openTab: true }));
+    box.appendChild(btn);
+    return;
+  }
+  if (u.fiveHour || u.weekly) {
+    box.appendChild(barRow('5 soatlik', u.fiveHour));
+    box.appendChild(barRow('Haftalik', u.weekly));
+  }
+}
+
+// Faol hisobning haftalik limiti tugayapti, ikkinchisi ishlayapti —
+// faqat KO'RSATMA (avtomatik almashtirish yo'q).
+function applyRecommendation() {
+  for (const s of ['A', 'B']) {
+    hintEls[s].classList.add('hidden');
+    if (switchBtns[s]) switchBtns[s].classList.remove('recommend');
+  }
+  if (!usageData || !accountsData) return;
+  const active = accountsData.active;
+  const other = active === 'A' ? 'B' : 'A';
+  const a = usageData.slots && usageData.slots[active];
+  const o = usageData.slots && usageData.slots[other];
+  if (!a || !a.weekly || a.weekly.percent <= WEEKLY_SWITCH_HINT_PCT) return;
+  if (!o || o.tokenStatus !== 'ok' || !switchBtns[other]) return;
+  hintEls[other].textContent = `Faol hisob limiti tugayapti (haftalik ${Math.round(a.weekly.percent)}%) — shu hisobga o'tish tavsiya etiladi`;
+  hintEls[other].classList.remove('hidden');
+  switchBtns[other].classList.add('recommend');
+}
+
+function renderUsage() {
+  renderSlotUsage('A');
+  renderSlotUsage('B');
+  applyRecommendation();
+  renderChecked();
+}
+
+let usageLoading = false;
+async function loadUsage(force) {
+  if (usageLoading) return;
+  usageLoading = true;
+  usageRefreshBtn.classList.add('spin');
+  usageRefreshBtn.disabled = true;
+  if (!usageData) usageCheckedEl.textContent = 'tekshirilmoqda…';
+  try {
+    const res = await fetch(force ? '/api/accounts/usage/refresh' : '/api/accounts/usage', { method: force ? 'POST' : 'GET' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Xatolik');
+    usageData = data;
+    usageReceivedAt = Date.now();
+    usageAgeAtReceive = Math.max(0, (Number(data.serverNow) || usageReceivedAt) - (Number(data.checkedAt) || usageReceivedAt));
+    renderUsage();
+  } catch (err) {
+    usageCheckedEl.textContent = `limitlarni olib bo'lmadi: ${err.message}`;
+  } finally {
+    usageLoading = false;
+    usageRefreshBtn.classList.remove('spin');
+    usageRefreshBtn.disabled = false;
+  }
+}
+
+usageRefreshBtn.addEventListener('click', () => loadUsage(true));
+setInterval(renderChecked, 30 * 1000);
+
 loadAccounts();
+loadUsage(false);
