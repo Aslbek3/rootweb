@@ -113,6 +113,7 @@ async function main() {
     r = await req(b, '/api/config', { headers: { cookie } });
     j = JSON.parse(r.text);
     check(j.instanceMode === 'sandbox' && j.isRoot === false, '/api/config: sandbox', r.text);
+    check(typeof j.homeDir === 'string' && j.homeDir.startsWith('/') && j.homeDir === require('os').homedir(), '/api/config: homeDir = server foydalanuvchisining uy papkasi ("Uy" tugmasi uchun)', j.homeDir);
     r = await req(b, '/api/emergency/banned', { headers: { cookie } });
     check(r.status === 403, 'favqulodda amallar sandbox\'da 403', r.status);
 
