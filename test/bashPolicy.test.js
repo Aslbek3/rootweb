@@ -32,7 +32,7 @@ const SHOULD_AUTO_RUN = [
   'systemctl status nginx',
   'nginx -t',
   'mkdir -p /root/vps/yangi',
-  'curl -sS https://api.github.com/repos/Aslbek3/rootweb',
+  'curl -sS https://api.github.com/repos/OWNER/REPO',
   'ls 2>/dev/null',
   'echo salom',
 

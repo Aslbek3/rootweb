@@ -288,7 +288,7 @@ function createSession(projectId, cwd, description, botName) {
   let sdkSessionId = (savedMeta && savedMeta.sdkSessionId) || null;
   // rootweb instansiyasi standart ravishda "avto" (acceptEdits) rejimda
   // boshlanadi — claudeweb'dan farqli, chunki bu tool root sifatida ishlaydi
-  // va Aslbek har safar qo'lda [avto] tugmasini bosishni xohlamaydi.
+  // va foydalanuvchi har safar qo'lda [avto] tugmasini bosishni xohlamaydi.
   //
   // ⚠️ MUHIM: avval bu qator shartsiz `'acceptEdits'` edi, holbuki
   // `persistSessionMeta()` `permissionMode`ni diskka YOZIB turardi — ya'ni

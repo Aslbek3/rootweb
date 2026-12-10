@@ -49,4 +49,4 @@ Tekshiruv (Explore agent, `@anthropic-ai/claude-agent-sdk` v0.3.226 manba kodi +
 2. `pm2 restart rootweb --update-env`, `pm2 logs rootweb --err --lines 30 --nostream` — xatosiz ko'tarilishi.
 3. HTTPS orqali login qilib (`curl` bilan, avvalgi usul), bosh sahifa/`app.js`/`style.css` 200 qaytarishini va yangi kod (`usage_update`, `usageBtn`, `usage-panel`) xizmat qilinayotganini tasdiqlash.
 4. Haqiqiy funksional tekshiruv uchun (Claude bilan real xabar almashish, `usage` qiymati chindan kelayotganini ko'rish) — Chrome kengaytmasi ulanganda vizual sinov, yoki WS orqali qo'lda test skript bilan (`node22` + `ws` paketi, cookie olib ulanib, bitta xabar yuborib `usage_update` xabari kelishini kuzatish) tasdiqlash.
-5. O'zgarishlar keyin `/root/vps/projects/web/rootweb/`ga ko'chirilib GitHub'ga (`Aslbek3/vps`) push qilinadi, avvalgi workflow'ga muvofiq.
+5. O'zgarishlar keyin `<LOYIHALAR_PAPKASI>/rootweb/`ga ko'chirilib GitHub'ga (`<EGASI>/<REPO>`) push qilinadi, avvalgi workflow'ga muvofiq.
