@@ -2468,7 +2468,12 @@ textarea.dialog-input { resize: vertical; min-height: 56px; }
 :root[data-theme="havo"] .file-viewer-content .hljs-keyword { color: #b61f31; }
 
 /* --- composer: suzib turgan yumaloq tabletka --- */
-:root[data-theme="havo"] .composer-wrap { padding: 8px 16px calc(16px + var(--safe-bottom)); }
+:root[data-theme="havo"] .composer-wrap { padding-top: 8px; padding-bottom: calc(16px + var(--safe-bottom)); }
+/* Yon padding faqat tor ekranda; ≥1200px da composer chat ustuni (--chat-max) bilan bir xil
+   bo'lishi uchun umumiy qoida (max(14px, (100% - var(--chat-max)) / 2)) ishlaydi. */
+@media (max-width: 1199px) {
+  :root[data-theme="havo"] .composer-wrap { padding-left: 16px; padding-right: 16px; }
+}
 :root[data-theme="havo"] #composer {
   background: rgba(250, 250, 248, 0.86);
   border: none;
@@ -2552,3 +2557,9 @@ textarea.dialog-input { resize: vertical; min-height: 56px; }
 .tp-havo { background: linear-gradient(180deg, #e6ebf4, #f4f2ee); --pp: #fbfbf9; --pl: #8a90a0; }
 .tp-havo::before { box-shadow: 0 1px 3px rgba(50, 60, 95, 0.3); }
 .tp-system { background: linear-gradient(135deg, #262624 50%, #faf9f5 50%); --pp: #888; --pl: #888; }
+
+/* Sensorli qurilmalarda (telefon/planshet) "Enter / Ctrl+Enter" tugmasi ma'nosiz:
+   klaviatura yorlig'i yo'q. ID selektori .mode-pill'ning display'idan kuchli. */
+@media (pointer: coarse) {
+  #enterModeBtn { display: none; }
+}
