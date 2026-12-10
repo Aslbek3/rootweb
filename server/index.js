@@ -279,6 +279,7 @@ app.get('/api/config', (req, res) => {
     instanceMode: config.MODE,
     isRoot: config.IS_ROOT,
     defaultPermissionMode: config.DEFAULT_PERMISSION_MODE,
+    homeDir: os.homedir(),
   });
 });
 

@@ -229,7 +229,8 @@
   addProjectBtn.addEventListener('click', openAddProjectDialog);
 
   gotoRootBtn.addEventListener('click', () => {
-    App.browseRoot = '/root';
+    // "Uy" = serverni ishga tushirgan foydalanuvchining uy papkasi (root: /root, claudeuz: /root/vps/claudeweb)
+    App.browseRoot = (App.instanceConfig && App.instanceConfig.homeDir) || '/root';
     App.currentDir = '.';
     App.loadFiles();
   });
