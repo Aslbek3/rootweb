@@ -1,31 +1,28 @@
 // WS protokoli: chat_ack, dublikat id, ping/pong, uzilib qayta yuborish.
 //
-// JONLI serverda ishlaydi (npm test emas): pm2 dagi rootweb, haqiqiy login va
-// Claude'ga qisqa "ok" xabari. Vaqtinchalik test loyihasi yaratiladi va
-// oxirida o'chiriladi — boshqa chatlarga tegmaydi.
+// /tmp'dagi VAQTINCHALIK serverda, SOXTA Claude SDK bilan (tempServer.js) —
+// haqiqiy hisob, jonli credentials va ishlab turgan saytga tegmaydi.
+// Qo'shimcha: soxta SDK'ning tool_use -> ruxsat -> tool_result oqimi.
 // Ishga tushirish (VPS'da):  npm run test:e2e
-//   PLAYWRIGHT_CORE — playwright-core papkasi (rootweb dependency emas),
-//                     masalan /root/.npm/_npx/<hash>/node_modules/playwright-core
-const fs = require('fs');
 const WebSocket = require('ws');
-const env = Object.fromEntries(fs.readFileSync(require('path').join(__dirname, '..', '..', '.env'), 'utf8').split('\n')
-  .filter((l) => l.includes('=') && !l.trim().startsWith('#'))
-  .map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')]; }));
-const BASE = `http://127.0.0.1:${env.PORT || 3211}`;
-const ORIGIN = env.PUBLIC_ORIGIN || BASE;
-const PASSWORD = (env.APP_PASSWORD || '').split(',')[0].trim();
+const { startTempServer } = require('./tempServer');
+
+let BASE = '';
+let ORIGIN = '';
+let PASSWORD = '';
 const log = (...a) => console.log(...a);
 let fails = 0;
 const check = (ok, name) => { log(ok ? 'PASS' : 'FAIL', name); if (!ok) fails += 1; };
 
 async function main() {
-  const r = await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) });
+  const srv = await startTempServer({ port: 3291, name: 'ws-ack', projects: [{ id: 'p-ack', label: 'ack-test' }] });
+  BASE = srv.base;
+  ORIGIN = srv.base;
+  PASSWORD = srv.pw;
+  const r = await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN }, body: JSON.stringify({ password: PASSWORD }) });
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
   check(r.ok && cookie.startsWith('session='), 'login');
-  fs.mkdirSync('/tmp/rootweb-ack-test', { recursive: true });
-  const pr = await (await fetch(`${BASE}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ path: '/tmp/rootweb-ack-test', label: 'ack-test (vaqtinchalik)' }) })).json();
-  const pid = pr.project.id;
-  log('test project', pid);
+  const pid = 'p-ack';
 
   function open() {
     return new Promise((resolve, reject) => {
@@ -92,12 +89,24 @@ async function main() {
     ws.send(JSON.stringify({ type: 'chat', id: B, text: "Ikkinchi sinov: faqat 'ok2' deb yoz." }));
     const dup2 = await waitFor(ws, (m) => m.type === 'chat_ack' && m.id === B, 3000);
     check(!!dup2 && dup2.duplicate === true, 'qayta yuborilgan xabar dublikat sifatida tanildi');
-    await waitFor(ws, (m) => m.type === 'result', 120000);
+    // B javobi qayta ulanishdan oldin tugagan bo'lishi ham mumkin — shunchaki kutamiz.
+    await waitFor(ws, (m) => m.type === 'result', 10000);
+    await sleep(300);
+
+    // 6) tool oqimi (soxta SDK): tool_use -> avto-ruxsat (xavfsiz Bash) -> tool_result
+    const before = ws.events.length;
+    const C = `m-e2e-${Date.now()}-c`;
+    ws.send(JSON.stringify({ type: 'chat', id: C, text: 'Tool sinovi. TOOL:Bash:echo salom' }));
+    const tu = await waitFor(ws, (m) => m.type === 'tool_use' && ws.events.indexOf(m) >= before, 10000);
+    check(!!tu && tu.name === 'Bash' && tu.input && tu.input.command === 'echo salom', 'tool_use voqeasi keldi (Bash: echo salom)');
+    const tr = await waitFor(ws, (m) => m.type === 'tool_result' && tu && m.id === tu.id, 10000);
+    check(!!tr && !tr.isError && /soxta natija: echo salom/.test(tr.output || ''), 'tool_result (xavfsiz buyruq avto-ruxsat bilan bajarildi)');
+    const res3 = await waitFor(ws, (m) => m.type === 'result' && tr && ws.events.indexOf(m) > ws.events.indexOf(tr), 10000);
+    check(!!res3 && !res3.isError, 'tool navbati yakunlandi (result)');
     ws.close();
   } finally {
-    const d = await fetch(`${BASE}/api/projects/${pid}`, { method: 'DELETE', headers: { cookie, origin: ORIGIN } });
-    log('cleanup: test loyihasi o\'chirildi', d.status);
-    fs.rmSync('/tmp/rootweb-ack-test', { recursive: true, force: true });
+    await srv.stop();
+    log("cleanup: vaqtinchalik server to'xtatildi va o'chirildi");
   }
   log(fails ? `\n${fails} ta FAIL` : '\nHAMMASI O\'TDI');
   process.exit(fails ? 1 : 0);

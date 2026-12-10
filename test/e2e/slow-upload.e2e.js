@@ -1,8 +1,7 @@
 // Sekin internetda (upload ~500kbps) 3MB rasmli xabar: ⚠️ chiqmasligi, ✓ kelishi.
 //
-// JONLI serverda ishlaydi (npm test emas): pm2 dagi rootweb, haqiqiy login va
-// Claude'ga qisqa "ok" xabari. Vaqtinchalik test loyihasi yaratiladi va
-// oxirida o'chiriladi — boshqa chatlarga tegmaydi.
+// /tmp'dagi VAQTINCHALIK serverda, SOXTA Claude SDK bilan (tempServer.js) —
+// haqiqiy hisob, jonli credentials va ishlab turgan saytga tegmaydi.
 // Ishga tushirish (VPS'da):  npm run test:e2e
 //   PLAYWRIGHT_CORE — playwright-core papkasi (rootweb dependency emas),
 //                     masalan /root/.npm/_npx/<hash>/node_modules/playwright-core
@@ -11,53 +10,48 @@
 // u WebSocket freymini butunlay ushlab turib, oxirida birdaniga qo'yib
 // yuborishi aniqlandi (serverga 150s davomida bitta ham bayt yetmagan,
 // bufferedAmount kamaymagan) — bu haqiqiy telefon tarmog'iga o'xshamaydi.
-// Buning o'rniga brauzer kichik CONNECT-proksi orqali ulanadi va proksi
+// Buning o'rniga vaqtinchalik server oldiga kichik TCP-forwarder qo'yiladi:
+// brauzer to'g'ridan-to'g'ri forwarder portiga ulanadi (u sayt manzili), u
 // brauzer->server oqimini 500 kbit/s ga cheklaydi: TCP backpressure haqiqiy.
+// (Avvalgi CONNECT-proksi 127.0.0.1 uchun ishlamaydi — brauzer loopback'ni
+// proksisiz ochadi.)
 const net = require('net');
 const fs = require('fs');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
-const env = Object.fromEntries(fs.readFileSync(require('path').join(__dirname, '..', '..', '.env'), 'utf8').split('\n')
-  .filter((l) => l.includes('=') && !l.trim().startsWith('#'))
-  .map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, '')]; }));
-const API = 'http://127.0.0.1:3211';
-const SITE = env.PUBLIC_ORIGIN || 'https://rootweb.duckdns.org';
-const PASSWORD = (env.APP_PASSWORD || '').split(',')[0].trim();
-const TEST_DIR = '/tmp/rootweb-slow-test';
+const { startTempServer } = require('./tempServer');
+
 const SHOTS = '/tmp/rootweb-slow-shots';
 const UPLOAD_BPS = 500 * 1000 / 8; // 500 kbit/s
 let throttleOn = false;
-function startThrottleProxy() {
+function startThrottleProxy(targetPort) {
   return new Promise((resolve) => {
     const srv = net.createServer((client) => {
-      client.once('data', (head) => {
-        const m = head.toString().match(/^CONNECT ([^:\s]+):(\d+)/);
-        if (!m) return client.destroy();
-        const up = net.connect(Number(m[2]), m[1], () => {
-          client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-          up.pipe(client);
-          const queue = [];
-          let queued = 0;
-          client.on('data', (d) => {
-            if (!throttleOn && !queued) { up.write(d); return; }
-            queue.push(d); queued += d.length;
-            if (queued > 64 * 1024) client.pause();
-          });
-          const iv = setInterval(() => {
-            let budget = throttleOn ? UPLOAD_BPS / 10 : Infinity;
-            while (queue.length && budget > 0) {
-              const d = queue[0];
-              if (d.length <= budget) { up.write(d); queue.shift(); queued -= d.length; budget -= d.length; }
-              else { up.write(d.subarray(0, budget)); queue[0] = d.subarray(budget); queued -= budget; budget = 0; }
-            }
-            if (queued <= 64 * 1024 && client.isPaused()) client.resume();
-          }, 100);
-          const end = () => { clearInterval(iv); client.destroy(); up.destroy(); };
-          client.on('close', end); up.on('close', end); client.on('error', end); up.on('error', end);
+      client.pause();
+      const up = net.connect(targetPort, '127.0.0.1', () => {
+        client.resume();
+        up.pipe(client);
+        const queue = [];
+        let queued = 0;
+        client.on('data', (d) => {
+          if (!throttleOn && !queued) { up.write(d); return; }
+          queue.push(d); queued += d.length;
+          if (queued > 64 * 1024) client.pause();
         });
-        up.on('error', () => client.destroy());
+        const iv = setInterval(() => {
+          let budget = throttleOn ? UPLOAD_BPS / 10 : Infinity;
+          while (queue.length && budget > 0) {
+            const d = queue[0];
+            if (d.length <= budget) { up.write(d); queue.shift(); queued -= d.length; budget -= d.length; }
+            else { up.write(d.subarray(0, budget)); queue[0] = d.subarray(budget); queued -= budget; budget = 0; }
+          }
+          if (queued <= 64 * 1024 && client.isPaused()) client.resume();
+        }, 100);
+        const end = () => { clearInterval(iv); client.destroy(); up.destroy(); };
+        client.on('close', end); up.on('close', end); client.on('error', end); up.on('error', end);
       });
+      up.on('error', () => client.destroy());
     });
     srv.listen(0, '127.0.0.1', () => resolve(srv));
   });
@@ -84,15 +78,16 @@ function noisePng(w, h) {
 async function main() {
   const png = noisePng(1000, 1000);
   console.log(`rasm: ${(png.length / 1024 / 1024).toFixed(2)} MB (base64 ~${(png.length * 4 / 3 / 1024 / 1024).toFixed(2)} MB)`);
-  fs.mkdirSync(TEST_DIR, { recursive: true });
   fs.rmSync(SHOTS, { recursive: true, force: true });
   fs.mkdirSync(SHOTS, { recursive: true });
-  const lr = await fetch(`${API}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) });
-  const cookie = (lr.headers.get('set-cookie') || '').split(';')[0];
-  const pid = (await (await fetch(`${API}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ path: TEST_DIR, label: 'slow-test (vaqtinchalik)' }) })).json()).project.id;
+  const srv = await startTempServer({ port: 3293, name: 'slow', projects: [{ id: 'p-slow', label: 'slow-test' }] });
+  const PASSWORD = srv.pw;
+  const TEST_DIR = srv.paths['p-slow'];
 
-  const proxy = await startThrottleProxy();
-  const browser = await chromium.launch({ headless: true, proxy: { server: 'http://127.0.0.1:' + proxy.address().port } });
+  const proxy = await startThrottleProxy(3293);
+  // Brauzer uchun "sayt" — forwarder porti (Origin = Host, server tekshiruvi o'tadi).
+  const SITE = `http://127.0.0.1:${proxy.address().port}`;
+  const browser = await chromium.launch({ headless: true });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   try {
     const page = await ctx.newPage();
@@ -163,9 +158,8 @@ async function main() {
   } finally {
     await browser.close();
     proxy.close();
-    const d = await fetch(`${API}/api/projects/${pid}`, { method: 'DELETE', headers: { cookie } });
-    console.log("cleanup: test loyihasi o'chirildi", d.status);
-    fs.rmSync(TEST_DIR, { recursive: true, force: true });
+    await srv.stop();
+    console.log("cleanup: vaqtinchalik server to'xtatildi va o'chirildi");
   }
   console.log(fails ? `\n${fails} ta FAIL` : "\nHAMMASI O'TDI");
   process.exit(fails ? 1 : 0);

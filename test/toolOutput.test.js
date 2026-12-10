@@ -7,7 +7,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { extractToolOutput, clampOutput } = require('../server/sessionManager');
+// sessionManager haqiqiy SDK'ni va production server/data'ni yuklamasligi
+// uchun vaqtinchalik nusxadan, soxta SDK bilan olinadi.
+const { isolatedServer } = require('./helpers/isolatedServer');
+const { extractToolOutput, clampOutput } = isolatedServer({ prefix: 'rw-toolout-' }).require('sessionManager.js');
 
 test('extractToolOutput turli shakllarni matnga keltiradi', () => {
   assert.strictEqual(extractToolOutput('oddiy satr'), 'oddiy satr');

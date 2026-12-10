@@ -6,33 +6,21 @@
 // hech qanday `claude` jarayoni ochilmaydi, token ishlatilmaydi.
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const { isolatedServer } = require('./helpers/isolatedServer');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-sess-test-'));
-process.env.CLAUDE_CONFIG_DIR = path.join(root, 'claude-config');
 // Zaxira vaqtlari test uchun qisqartiriladi (haqiqiy: 3s / 5 daqiqa / 30s).
 const SETTLE_MS = 150;
 const MAX_QUIET_MS = 400;
-process.env.RESULT_SETTLE_MS = String(SETTLE_MS);
-process.env.PENDING_EVICT_MAX_QUIET_MS = String(MAX_QUIET_MS);
-process.env.PENDING_EVICT_SWEEP_MS = '50';
-const srvDir = path.join(root, 'server');
-fs.mkdirSync(path.join(srvDir, 'data'), { recursive: true });
-for (const f of fs.readdirSync(path.join(__dirname, '..', 'server'))) {
-  if (f.endsWith('.js')) fs.copyFileSync(path.join(__dirname, '..', 'server', f), path.join(srvDir, f));
-}
-
-// --- soxta paketlar ---
-const nm = path.join(root, 'node_modules');
-fs.mkdirSync(path.join(nm, '@anthropic-ai', 'claude-agent-sdk'), { recursive: true });
-fs.mkdirSync(path.join(nm, 'zod'), { recursive: true });
-fs.writeFileSync(path.join(nm, 'zod', 'index.js'), `
-const chain = () => new Proxy(function () {}, { get: () => chain, apply: () => chain() });
-module.exports = { z: chain() };
-`);
-fs.writeFileSync(path.join(nm, '@anthropic-ai', 'claude-agent-sdk', 'index.js'), `
+// Bu testga qo'lda boshqariladigan soxta SDK kerak: xabarlar test ichidan
+// `push` qilinadi (test/fakeSdk o'zi javob qaytaradi — bu yerda emas).
+const iso = isolatedServer({
+  prefix: 'rw-sess-test-',
+  env: {
+    RESULT_SETTLE_MS: SETTLE_MS,
+    PENDING_EVICT_MAX_QUIET_MS: MAX_QUIET_MS,
+    PENDING_EVICT_SWEEP_MS: 50,
+  },
+  sdkSource: `
 const queries = [];
 function query({ prompt }) {
   const inbox = [];
@@ -60,16 +48,14 @@ function query({ prompt }) {
   return q;
 }
 module.exports = { query, queries, createSdkMcpServer: () => ({}), tool: () => ({}) };
-`);
-
-const sdk = require(path.join(nm, '@anthropic-ai', 'claude-agent-sdk'));
-const sm = require(path.join(srvDir, 'sessionManager.js'));
+`,
+});
+const root = iso.root;
+const sdk = iso.sdk;
+const sm = iso.require('sessionManager.js');
 const tick = () => new Promise((r) => setTimeout(r, 20));
 const result = { type: 'result', is_error: false };
 
-// `test.after` emas: sessions_meta.json'ning kechiktirilgan yozuvi papkani
-// qayta yaratib qo'yardi. 'exit'dan keyin hech narsa yozilmaydi.
-process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
 
 test("band sessiya almashtirishda belgilanadi va navbati TO'LIQ tugagach yopiladi", async () => {
   const busy = sm.getOrCreateSession('p-busy', root, '', null);

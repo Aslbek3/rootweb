@@ -11,8 +11,9 @@
 //            qilinsa tarix qoladi.
 //
 // /tmp'da ALOHIDA vaqtinchalik server (tempServer.js, port 3298, o'z test
-// loyihalari bilan) — production'ning loyiha ro'yxati va tarixiga tegmaydi.
-// Claude'ga bitta qisqa so'rov ketadi ("band" belgisini ko'rish uchun).
+// loyihalari bilan) va SOXTA Claude SDK — production'ning loyiha ro'yxati,
+// tarixi, haqiqiy hisob va jonli credentials'ga tegmaydi. Soxta SDK'ga bitta
+// qisqa xabar ketadi ("band" belgisini ko'rish uchun).
 // Ishga tushirish (VPS'da):  npm run test:e2e
 const fs = require('fs');
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');

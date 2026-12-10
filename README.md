@@ -111,6 +111,17 @@ sudo ufw enable
 
 Shundan keyin sayt `https://DOMAIN` manzilida, dunyoning istalgan joyidan telefon orqali ochiladi.
 
+## Testlar
+
+Oddiy testlar **haqiqiy Claude hisobiga, jonli credentials'ga va ishlab
+turgan saytga tegmaydi** — ularni istalgan vaqtda ishga tushirish xavfsiz.
+
+| Buyruq | Nima qiladi |
+|---|---|
+| `npm test` | Unit testlar. `test/helpers/unitGuard.js` har jarayonda `CLAUDE_CONFIG_DIR`ni /tmp'ga qo'yadi va haqiqiy `~/.claude` yoki `server/data`ga har qanday fs murojaatini `HIMOYA:` xatosi bilan to'xtatadi. Server modullari kerak bo'lsa, ular /tmp'ga ko'chirilib soxta SDK bilan yuklanadi (`test/helpers/isolatedServer.js`). |
+| `npm run test:e2e` | Brauzer/WS testlari (VPS'da, Playwright). Har to'plam /tmp'da o'z vaqtinchalik serverini ochadi (`test/e2e/tempServer.js`): 3291–3298 portlar (3210/3211 taqiqlangan), tasodifiy soxta parol (.env'dagi `APP_PASSWORD` emas), `@anthropic-ai/claude-agent-sdk` o'rniga **soxta SDK** (`test/fakeSdk`) — matnni bo'laklab stream qiladi, tool_use/tool_result'ni taqlid qiladi; kechikish `FAKE_SDK_FIRST_MS`, `FAKE_SDK_CHUNK_MS`, `FAKE_SDK_CHUNK_CHARS` bilan sozlanadi. Server ishga tushishidan oldin va keyin tekshiriladi: haqiqiy `~/.claude` yoki `server/data/accounts` ko'rinsa, soxta SDK yuklanmagan bo'lsa yoki server jonli credentials'ni ko'rsa — test darhol `HIMOYA:` xatosi bilan to'xtaydi. |
+| `RUN_LIVE=1 npm run test:live` | **Haqiqiy hisob bilan** bitta qisqa sinov (`test/live/claude.live.js`): ogohlantirish chiqaradi, `RUN_LIVE=1`siz ishlamaydi, token 10 daqiqadan kam qolgan bo'lsa boshlanmaydi. Claude'ga 1 ta xabar ketadi (limitdan sarflanadi). Faqat qo'lda, kerak bo'lganda; `npm test` va `test:e2e` uni hech qachon chaqirmaydi. |
+
 ## Loyiha tuzilishi
 
 ```
