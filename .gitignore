@@ -6,6 +6,7 @@ server/data/
 workspace/
 CLAUDE.md
 .env.bak_*
+*.bak_*
 .env.*
 # Namuna fayl — sirlar yo'q, commit qilinishi KERAK
 !.env.example
