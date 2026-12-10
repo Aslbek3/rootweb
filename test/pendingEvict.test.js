@@ -82,3 +82,33 @@ test("boshqa yo'l bilan (idle sweep) yopilgan belgili sessiya sanoqdan chiqadi",
   t.sessions.delete('p1');
   assert.strictEqual(t.pe.count(), 0);
 });
+
+test("sweep: uzoq jim turgan belgili sessiya majburan yopiladi (sabab: _timeout)", () => {
+  const sessions = new Map();
+  const evicted = [];
+  const pe = createPendingEvict({
+    get: (id) => sessions.get(id),
+    isIdle: () => false, // hisoblagich "qotib qolgan" — onIdle hech qachon yopmaydi
+    isStale: (s) => s.quiet,
+    evict: (id, reason) => {
+      const s = sessions.get(id);
+      if (!s || s.busy) return false;
+      sessions.delete(id);
+      evicted.push({ id, reason });
+      return true;
+    },
+  });
+  sessions.set('jim', { busy: true, quiet: false });
+  sessions.set('faol', { busy: true, quiet: false });
+  pe.evictAll(['jim', 'faol'], 'account_switch');
+  assert.strictEqual(pe.count(), 2);
+  assert.strictEqual(pe.onIdle('jim'), false);
+  // hali jim emas — hech narsa yopilmaydi
+  assert.strictEqual(pe.sweep(), 0);
+  // 'jim' band emas va uzoq jim turdi; 'faol' hali ham ishlayapti
+  Object.assign(sessions.get('jim'), { busy: false, quiet: true });
+  assert.strictEqual(pe.sweep(), 1);
+  assert.deepStrictEqual(evicted, [{ id: 'jim', reason: 'account_switch_timeout' }]);
+  assert.strictEqual(pe.count(), 1);
+  assert.ok(pe.has('faol'));
+});
