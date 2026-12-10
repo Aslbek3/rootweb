@@ -647,6 +647,7 @@ function createSession(projectId, cwd, description, botName) {
           type: 'result',
           isError: !!message.is_error,
           message: message.is_error ? (message.errors || []).join('; ') : undefined,
+          durationMs: typeof message.duration_ms === 'number' ? message.duration_ms : undefined,
         });
         // Hisob almashtirilganda band bo'lgan sessiya — navbat tugagach yopiladi
         // (`pendingEvict.js`); hisoblagich zaxirasi ham shu yerda.

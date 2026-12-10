@@ -17,7 +17,7 @@
 // Statik fayllar o'zgarganda uni oshiring (yoki deploy skriptida
 // avtomatlashtiring), aks holda foydalanuvchi eski qobiqni ko'rishda
 // davom etadi.
-const CACHE_VERSION = 'rootweb-v11';
+const CACHE_VERSION = 'rootweb-v12';
 
 // Faqat login talab qilmaydigan yoki o'zgarmas statik resurslar.
 const SHELL = [
@@ -51,6 +51,7 @@ const SHELL = [
   '/icons/icon-512.png',
   '/vendor/highlight.min.js',
   '/vendor/highlight-github-dark.min.css',
+  '/vendor/highlight-github-light.min.css',
 ];
 
 self.addEventListener('install', (event) => {

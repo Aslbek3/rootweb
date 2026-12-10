@@ -90,7 +90,15 @@
   // assistant matnini birlashtiradi. Orqaga qarab: oxirgi foydalanuvchi
   // xabari yoki oldingi navbat tugmasigacha (hali assistant topilmagan bo'lsa,
   // navbatga qo'yilgan foydalanuvchi xabarlari o'tkazib yuboriladi).
-  function addTurnCopy() {
+  function formatReadyIn(ms) {
+    if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) return 'Tayyor';
+    const s = Math.max(1, Math.round(ms / 1000));
+    if (s < 60) return `${s} soniyada tayyor`;
+    const m = Math.floor(s / 60);
+    return `${m} daq ${s % 60} soniyada tayyor`;
+  }
+
+  function addTurnCopy(durationMs) {
     const kids = Array.from(renderTarget().children);
     const texts = [];
     let last = null;
@@ -120,6 +128,12 @@
       setTimeout(() => { label.textContent = 'Javobni nusxalash'; }, 1400);
     });
     row.appendChild(btn);
+    // "N soniyada tayyor" — faqat Havo mavzusida ko'rinadi (CSS). Davomiylik
+    // serverning `result` voqeasidan; bo'lmasa oddiy "Tayyor".
+    const meta = document.createElement('span');
+    meta.className = 'turn-meta';
+    meta.textContent = formatReadyIn(durationMs);
+    row.appendChild(meta);
     last.after(row);
   }
 
