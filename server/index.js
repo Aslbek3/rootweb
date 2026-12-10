@@ -76,16 +76,16 @@ app.disable('x-powered-by');
 
 // ---------------- ichki veb-ilovaga proksi (ixtiyoriy) ----------------
 //
-// `PROXY_PORT` berilgan bo'lsa, shu prefiks ostidagi so'rovlar lokal
-// portdagi MUSTAQIL ilovaga uzatiladi (sandbox'da `savdo-hisob`, 3212).
+// `PROXIES` (yoki eski `PROXY_PORT`) berilgan bo'lsa, har bir prefiks ostidagi
+// so'rovlar lokal portdagi MUSTAQIL ilovaga uzatiladi (sandbox'da `savdo-hisob`,
+// 3212). Standart holatda ro'yxat bo'sh — rootweb'da hech narsa ulanmaydi.
 // U o'z bazasi va o'z cookie'si bilan alohida autentifikatsiya qiladi.
 //
 // Bu blok ATAYLAB eng boshda — json parser va auth middleware'dan OLDIN:
 //   1) so'rov tanasi (POST body) bu yergacha iste'mol qilinmagan bo'lishi
 //      kerak, aks holda ilovaga bo'sh body yetib boradi;
 //   2) asosiy ilovaning auth'i bu yo'lni umuman ko'rmasligi kerak.
-if (config.PROXY_PORT) {
-  const PFX = config.PROXY_PREFIX;
+for (const { prefix: PFX, port: PROXY_TARGET_PORT } of config.PROXIES) {
 
   // Prefiksga "/" siz kirilsa "/" bilan versiyasiga yo'naltiramiz, aks holda
   // ichkaridagi nisbiy yo'llar (style.css, api/...) buziladi.
@@ -101,10 +101,10 @@ if (config.PROXY_PORT) {
     const proxyReq = http.request(
       {
         host: '127.0.0.1',
-        port: config.PROXY_PORT,
+        port: PROXY_TARGET_PORT,
         method: req.method,
         path: req.url === '' ? '/' : req.url,
-        headers: { ...req.headers, host: `127.0.0.1:${config.PROXY_PORT}` },
+        headers: { ...req.headers, host: `127.0.0.1:${PROXY_TARGET_PORT}` },
       },
       (proxyRes) => {
         const headers = { ...proxyRes.headers };
@@ -857,6 +857,12 @@ app.post('/api/telegram/test', async (req, res) => {
   if (!result.ok) return res.status(400).json({ error: result.error });
   res.json({ ok: true });
 });
+
+// Login ortidagi qo'shimcha statik papkalar (`STATIC_MOUNTS`, standart — bo'sh).
+// Auth middleware'dan KEYIN — faqat kirgan foydalanuvchi ko'radi.
+for (const { prefix, dir } of config.STATIC_MOUNTS) {
+  app.use(prefix, express.static(dir));
+}
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
